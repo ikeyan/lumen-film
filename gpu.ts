@@ -1,0 +1,113 @@
+import code from "./optics.wgsl?raw";
+import { state, color, N } from "./film";
+export async function gpu(canvas: HTMLCanvasElement) {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter || adapter.info?.isFallbackAdapter)
+    throw Error("Using CPU renderer");
+  const device = await adapter.requestDevice(),
+    format = navigator.gpu.getPreferredCanvasFormat();
+  let lost = false;
+  device.lost.then(() => {
+    lost = true;
+  });
+  device.pushErrorScope("validation");
+  const module = device.createShaderModule({ code });
+  const storage = (size: number) =>
+    device.createBuffer({
+      size,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+  const film = storage(N * N * 8),
+    rays = storage(1536 * 1024 * 4),
+    tree = storage(49152 * 8 * 16),
+    glow = storage(128 * 128 * 4),
+    adj = storage(49152 * 8 * 8);
+  const uniform = (span = 0, axis = 0) => {
+    const b = device.createBuffer({
+      size: 32,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(b, 24, new Int32Array([span, axis]));
+    return b;
+  };
+  const settings = uniform();
+  function group(
+    p: GPUComputePipeline | GPURenderPipeline,
+    indices: number[],
+    u = settings,
+  ) {
+    return device.createBindGroup({
+      layout: p.getBindGroupLayout(0),
+      entries: indices.map((binding) => ({
+        binding,
+        resource: {
+          buffer: [u, film, rays, tree, glow, rays, glow, adj][binding],
+        },
+      })),
+    });
+  }
+  const passes: ((p: GPUComputePassEncoder) => void)[] = [];
+  function kernel(entryPoint: string, indices: number[]) {
+    const pipeline = device.createComputePipeline({
+      layout: "auto",
+      compute: { module, entryPoint },
+    });
+    return (l: number, axis: number, x = 1, y = 128 / l, z = 2 * l + 1) => {
+      const bind = group(pipeline, indices, uniform(l, axis));
+      passes.push((p) => {
+        p.setPipeline(pipeline);
+        p.setBindGroup(0, bind);
+        p.dispatchWorkgroups(x, y, z);
+      });
+    };
+  }
+  kernel("trace", [1, 2])(1, 0, 64, 1, 1);
+  const up = kernel("up", [0, 1, 2, 3]),
+    down = kernel("down", [0, 3, 7]),
+    collect = kernel("collect", [0, 4, 7]);
+  for (let axis = 0; axis < 2; axis++) {
+    for (let l = 1; l <= 128; l *= 2) up(l, axis);
+    for (let l = 64; l >= 1; l /= 2) down(l, axis);
+    collect(1, axis, 1, 128, 1);
+  }
+  const pipeline = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format }] },
+  });
+  const bind = group(pipeline, [0, 1, 5, 6]);
+  const error = await device.popErrorScope();
+  if (error) throw Error(error.message);
+  const ctx = canvas.getContext("webgpu")!;
+  ctx.configure({ device, format });
+  return async (data: Float32Array<ArrayBuffer>) => {
+    device.queue.writeBuffer(
+      settings,
+      0,
+      new Float32Array([...color(), state.power, canvas.width, canvas.height]),
+    );
+    device.queue.writeBuffer(film, 0, data);
+    const e = device.createCommandEncoder();
+    e.clearBuffer(rays);
+    e.clearBuffer(glow);
+    const p = e.beginComputePass();
+    for (const pass of passes) pass(p);
+    p.end();
+    const render = e.beginRenderPass({
+      colorAttachments: [
+        {
+          view: ctx.getCurrentTexture().createView(),
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    render.setPipeline(pipeline);
+    render.setBindGroup(0, bind);
+    render.draw(3);
+    render.end();
+    device.queue.submit([e.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    if (lost) throw Error("WebGPU device lost");
+  };
+}

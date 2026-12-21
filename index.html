@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link rel="icon" href="data:," />
+    <title>Branched Flow — Soap Film</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="light"></canvas><canvas id="dust"></canvas>
+    <div id="source"></div>
+    <header>
+      <svg class="logo" viewBox="0 0 40 40">
+        <path
+          d="M1 20 C24 20 15 4 39 4 M1 20 C24 20 15 12 39 12 M1 20 H39 M1 20 C24 20 15 28 39 28 M1 20 C24 20 15 36 39 36"
+        />
+      </svg>
+      <h1>Branched Flow</h1>
+      <span id="live">LIVE</span>
+      <div class="spacer"></div>
+      <button id="pause" title="一時停止"></button
+      ><button id="restart" title="リセット"></button
+      ><button id="full" title="全画面"></button>
+    </header>
+    <footer>
+      <p id="hint"></p>
+      <nav>
+        <div class="tools">
+          <button id="wind" class="selected">風</button
+          ><button id="gravity">重力</button>
+        </div>
+        <label class="wave"
+          >波長 <output></output
+          ><input id="nm" type="range" min="400" max="700" value="445"
+        /></label>
+        <button id="settings" title="シミュレーション設定"></button>
+      </nav>
+      <section hidden>
+        <strong>シミュレーション設定</strong
+        ><button id="close" title="閉じる">×</button>
+        <label
+          >レーザー強度<output></output
+          ><input id="power" type="range" min="5" max="200" value="100"
+        /></label>
+        <label
+          >膜厚のゆらぎ<output></output
+          ><input id="variation" type="range" min="0" max="180" value="100"
+        /></label>
+        <label
+          >微粒子濃度<output></output
+          ><input id="dustLevel" type="range" min="0" max="200" value="100"
+        /></label>
+        <label
+          >相対湿度<output></output
+          ><input id="humidity" type="range" min="0" max="100" value="55"
+        /></label>
+        <small></small>
+      </section>
+    </footer>
+    <div id="pointer"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "lumen-film",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "tsc --noEmit && vp build --base=./ && node bundle.mjs",
+    "test": "node smoke.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite-plus": "^1.11.1"
+  }
+}

@@ -1,0 +1,285 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  --accent: #ac97ff;
+  background: #05060b;
+  color: #f6f6fe;
+  font:
+    14px Arial,
+    sans-serif;
+  margin: 0;
+  user-select: none;
+  overflow: hidden;
+}
+canvas,
+#source {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#light {
+  touch-action: none;
+  pointer-events: auto;
+  cursor: crosshair;
+  mix-blend-mode: screen;
+}
+#source {
+  background:
+    radial-gradient(ellipse 14% 11% at 0% 46%, var(--tint), transparent),
+    linear-gradient(#05060bec, transparent 21%, transparent 72%, #05060bef);
+}
+header,
+footer,
+nav,
+button,
+.tools,
+#hint {
+  display: flex;
+  align-items: center;
+}
+header,
+footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+}
+header {
+  top: 0;
+  padding: 32px 3.2%;
+  gap: 10px;
+}
+.spacer {
+  flex: 1;
+}
+h1 {
+  font-size: 23px;
+  font-weight: 550;
+  letter-spacing: -0.85px;
+  margin: 0 12px 0 2px;
+}
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  width: 20px;
+  height: 20px;
+}
+.logo {
+  width: 37px;
+  height: 37px;
+  color: var(--accent);
+  stroke-width: 1.85;
+}
+#live {
+  font: 11px monospace;
+  letter-spacing: 1.5px;
+  color: #c4c4d2;
+  border-left: 1px solid #ffffff32;
+  padding: 3px 0 3px 20px;
+}
+#live:before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 8px 1px 0;
+  background: #78eac2;
+  box-shadow: 0 0 9px #64ffcf88;
+}
+#live.off:before {
+  background: #aaa;
+  box-shadow: none;
+}
+button,
+nav,
+section {
+  background: #12131bdc;
+  border: 1px solid #ffffff25;
+  backdrop-filter: blur(20px);
+}
+button {
+  color: #eeeef9;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover {
+  background: #292938;
+}
+footer {
+  bottom: max(5vh, env(safe-area-inset-bottom));
+  flex-direction: column;
+  pointer-events: none;
+}
+nav,
+section {
+  pointer-events: auto;
+  border-radius: 23px;
+  padding: 14px 18px;
+  gap: 22px;
+  box-shadow: 0 12px 40px #0008;
+}
+nav button {
+  background: none;
+  border: none;
+  color: #acacbc;
+  backdrop-filter: none;
+}
+.tools {
+  gap: 5px;
+}
+.tools button {
+  width: 84px;
+  gap: 8px;
+  border-radius: 13px;
+}
+.selected,
+.selected:hover {
+  background: #a68aff28;
+  color: #c1afff;
+  box-shadow: inset 0 0 0 1px #be9fff47;
+}
+label {
+  display: block;
+  font-size: 13px;
+  color: #dedee9;
+}
+.wave {
+  width: 235px;
+  border-inline: 1px solid #ffffff23;
+  padding: 0 24px;
+}
+output {
+  float: right;
+  font: 14px monospace;
+  color: #c0b2ff;
+}
+input {
+  display: block;
+  width: 100%;
+  appearance: none;
+  margin: 13px 0 4px;
+  height: 4px;
+  background: #3a3a46;
+  border-radius: 6px;
+  cursor: pointer;
+  accent-color: #af99ff;
+}
+#nm {
+  background: linear-gradient(
+    90deg,
+    #9c44ff,
+    #544cff 15%,
+    #36caff 28%,
+    #56ef84 40%,
+    #f4eb65 59%,
+    #ff853c 73%,
+    #ef3947
+  );
+}
+input::-webkit-slider-thumb {
+  appearance: none;
+  background: white;
+  border-radius: 50%;
+  height: 14px;
+  width: 14px;
+  box-shadow: 0 0 7px #0008;
+}
+#settings {
+  width: 34px;
+  color: #efefff;
+}
+#hint {
+  color: #b0afc1;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  gap: 9px;
+  margin: 0 0 19px;
+  text-shadow: 0 1px 6px #000;
+}
+section {
+  position: absolute;
+  bottom: 88px;
+  width: min(330px, 93vw);
+  padding: 24px;
+}
+section label {
+  margin: 22px 0;
+}
+small {
+  color: #abaaba;
+}
+#close {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  border: none;
+  background: none;
+  font-size: 22px;
+}
+#pointer {
+  position: fixed;
+  pointer-events: none;
+  display: none;
+  border: 1px solid #ffffff88;
+  border-radius: 50%;
+  width: 56px;
+  height: 56px;
+  transform: translate(-50%, -50%);
+  place-items: center;
+}
+@media (max-width: 600px) {
+  header {
+    padding: 20px 14px;
+    gap: 6px;
+  }
+  h1 {
+    font-size: 18px;
+    margin: 0;
+  }
+  .logo {
+    width: 28px;
+  }
+  #live {
+    display: none;
+  }
+  header button {
+    width: 37px;
+    height: 37px;
+  }
+  nav {
+    gap: 8px;
+    padding: 12px 9px;
+    width: 95%;
+    justify-content: space-around;
+  }
+  .tools button {
+    white-space: nowrap;
+    width: 60px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .wave {
+    flex: 1;
+    padding: 0 12px;
+    width: auto;
+  }
+  output {
+    font-size: 12px;
+  }
+  #settings {
+    width: 28px;
+  }
+  footer {
+    bottom: max(22px, env(safe-area-inset-bottom));
+  }
+}
