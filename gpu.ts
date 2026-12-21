@@ -1,5 +1,5 @@
 import code from "./optics.wgsl?raw";
-import { state, color, N } from "./film";
+import { state, color, N, points, count } from "./film";
 export async function gpu(canvas: HTMLCanvasElement) {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter || adapter.info?.isFallbackAdapter)
@@ -17,6 +17,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       size,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+  const particles = storage(points.byteLength);
   const film = storage(N * N * 8),
     rays = storage(1536 * 1024 * 4),
     tree = storage(49152 * 8 * 16),
@@ -41,7 +42,9 @@ export async function gpu(canvas: HTMLCanvasElement) {
       entries: indices.map((binding) => ({
         binding,
         resource: {
-          buffer: [u, film, rays, tree, glow, rays, glow, adj][binding],
+          buffer: [u, film, rays, tree, glow, rays, glow, adj, particles][
+            binding
+          ],
         },
       })),
     });
@@ -75,7 +78,25 @@ export async function gpu(canvas: HTMLCanvasElement) {
     vertex: { module, entryPoint: "vs" },
     fragment: { module, entryPoint: "fs", targets: [{ format }] },
   });
-  const bind = group(pipeline, [0, 1, 5, 6]);
+  const bind = group(pipeline, [0, 5, 6]);
+  const spots = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "spotVS" },
+    fragment: {
+      module,
+      entryPoint: "spotFS",
+      targets: [
+        {
+          format,
+          blend: {
+            color: { srcFactor: "one", dstFactor: "one", operation: "add" },
+            alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
+          },
+        },
+      ],
+    },
+  });
+  const spotBind = group(spots, [0, 5, 6, 8]);
   const error = await device.popErrorScope();
   if (error) throw Error(error.message);
   const ctx = canvas.getContext("webgpu")!;
@@ -87,6 +108,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       new Float32Array([...color(), state.power, canvas.width, canvas.height]),
     );
     device.queue.writeBuffer(film, 0, data);
+    if (count) device.queue.writeBuffer(particles, 0, points, 0, count * 4);
     const e = device.createCommandEncoder();
     e.clearBuffer(rays);
     e.clearBuffer(glow);
@@ -105,6 +127,9 @@ export async function gpu(canvas: HTMLCanvasElement) {
     render.setPipeline(pipeline);
     render.setBindGroup(0, bind);
     render.draw(3);
+    render.setPipeline(spots);
+    render.setBindGroup(0, spotBind);
+    render.draw(6, count);
     render.end();
     device.queue.submit([e.finish()]);
     await device.queue.onSubmittedWorkDone();

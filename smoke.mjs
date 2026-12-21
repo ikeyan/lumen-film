@@ -45,11 +45,32 @@ try {
   await page.locator("#nm").fill("532");
   assert.equal(await page.locator("output").first().textContent(), "532 nm");
   await page.tap("#settings");
+  await page.tap("#pause");
+  assert.equal(await page.locator("canvas").count(), 1);
+  assert.equal(await page.textContent("#live"), "PAUSED");
+  const snapshot = async () =>
+    page.evaluate(async () => {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      return document.querySelector("canvas").toDataURL();
+    });
+  await page.locator("#dustLevel").fill("0");
+  const bubbles = await snapshot();
+  await page.locator("#bubbles").fill("0");
+  const empty = await snapshot();
+  await page.locator("#dustLevel").fill("100");
+  const dust = await snapshot();
+  assert.equal(new Set([empty, bubbles, dust]).size, 3);
+  await page.locator("#dustLevel").fill("0");
+  assert.ok((await snapshot()) === empty);
   await page.locator("#humidity").fill("30");
   await page.tap("#close");
   await page.tap("#restart");
   assert.equal(await page.inputValue("#nm"), "445");
   assert.equal(await page.inputValue("#humidity"), "55");
+  assert.equal(await page.inputValue("#dustLevel"), "100");
+  assert.equal(await page.inputValue("#bubbles"), "100");
   assert.equal(
     await page.getByText("風", { exact: true }).getAttribute("class"),
     "selected",

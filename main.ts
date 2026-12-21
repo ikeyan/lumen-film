@@ -17,7 +17,7 @@ el("wind").innerHTML =
   "風";
 el("gravity").innerHTML = arrow + "重力";
 let canvas = el("light") as HTMLCanvasElement;
-const dust = el("dust") as HTMLCanvasElement;
+
 let gravity = false,
   dirty = true,
   fast = false;
@@ -56,9 +56,17 @@ const inputs = document.querySelectorAll("input");
 inputs.forEach((item, i) => {
   const change = () => {
     const key = (
-      ["wavelength", "power", "variation", "dust", "humidity"] as const
+      [
+        "wavelength",
+        "power",
+        "variation",
+        "dust",
+        "bubbles",
+        "humidity",
+      ] as const
     )[i];
-    state[key] = +item.value / (i === 0 || i === 4 ? 1 : 100);
+    state[key] =
+      +item.value / (key === "wavelength" || key === "humidity" ? 1 : 100);
     item.previousElementSibling!.textContent =
       item.value + (i === 0 ? " nm" : " %");
     document.body.style.setProperty(
@@ -138,21 +146,6 @@ function resize() {
   );
   canvas.width = innerWidth * scale;
   canvas.height = innerHeight * scale;
-  dust.width = innerWidth;
-  dust.height = innerHeight;
-  const c = dust.getContext("2d")!;
-  for (let i = 0; i < (innerWidth * innerHeight) / 1000; i++) {
-    c.fillStyle = "rgba(185,185,245," + Math.random() ** 3 * 0.52 + ")";
-    c.beginPath();
-    c.arc(
-      Math.random() * innerWidth,
-      Math.random() * innerHeight,
-      Math.random() ** 3 + 0.35,
-      0,
-      7,
-    );
-    c.fill();
-  }
   dirty = true;
 }
 async function start() {
@@ -185,7 +178,7 @@ async function start() {
     last = now;
     if (dirty || !state.paused) {
       dirty = false;
-      dust.style.opacity = String(state.dust);
+
       try {
         await draw(update(state.paused ? 0 : dt));
       } catch (error) {

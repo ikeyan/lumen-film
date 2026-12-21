@@ -6,6 +6,7 @@ export const state = {
   variation: 1,
   humidity: 55,
   dust: 1,
+  bubbles: 1,
   paused: false,
 };
 let seed = 467;
@@ -27,17 +28,27 @@ function field(x: number, y: number) {
     (noise[(p + 256) & 65535] * (1 - u) + noise[(p + 257) & 65535] * u) * v
   );
 }
-const particles = Array.from({ length: 1800 }, () => ({
-  x: rand(),
-  y: rand(),
-  diameter: Math.min(
-    4,
-    0.32 *
-      Math.exp(
-        0.73 * Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(6.283 * rand()),
-      ),
-  ),
-}));
+// Diameters and distances in micrometres. Keep stable identities as density changes.
+const particles = Array.from({ length: 6000 }, (_, i) => {
+  const bubble = i >= 3600;
+  const normal =
+    Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  return {
+    bubble,
+    x: rand(),
+    y: rand(),
+    depth: rand(),
+    diameter: Math.min(
+      bubble ? 1.8 : 4,
+      (bubble ? 0.64 : 0.32) * Math.exp((bubble ? 0.38 : 0.73) * normal),
+    ),
+    rank: bubble ? (i - 3600) / 1200 : i / 1800,
+  };
+});
+// xy = film coordinates, z/w = response to guided and diffuse illumination
+export const points = new Float32Array(particles.length * 4);
+export let count = 0;
+const thickness = new Float32Array(N * N);
 const wind: { x: number; y: number; u: number; v: number; age: number }[] = [];
 export function blow(x: number, y: number, u: number, v: number) {
   const k = 0.04 / Math.max(0.035, Math.hypot(u, v));
@@ -89,6 +100,7 @@ export function update(dt: number) {
         water * (1 + 0.13 * ((x - 0.5) * gx + (y - 0.5) * gy)) +
           0.22 * variation * state.variation,
       );
+      thickness[j * N + i] = h;
       const surfactant = (0.02 * 1.5) / h;
       index[j * N + i] = Math.log(
         Math.max(
@@ -105,9 +117,13 @@ export function update(dt: number) {
       const p = j * N + i;
       data[2 * p] = (index[p + N] - index[p - N]) * N * 0.5 * 11.6;
     }
+  const lambda = state.wavelength * 0.001;
+  count = 0;
   for (const p of particles) {
-    let px = (p.x + dx) % 1,
-      py = (p.y + dy) % 1;
+    if (p.rank >= (p.bubble ? state.bubbles : state.dust)) continue;
+    const mobility = p.bubble ? 0.92 : 1;
+    let px = (p.x + dx * mobility + 2) % 1,
+      py = (p.y + dy * mobility + 2) % 1;
     for (const w of wind) {
       const r = ((px - w.x) ** 2 + (py - w.y) ** 2) * 33;
       const f = (1 - Math.exp(-w.age * 9)) * Math.exp(-w.age * 1.1 - r);
@@ -119,9 +135,35 @@ export function update(dt: number) {
     const u = x % 1,
       v = y % 1,
       k = 2 * ((y | 0) * N + (x | 0)) + 1;
-    const s = (Math.PI * p.diameter) / (state.wavelength * 0.001);
-    const scattering =
-      state.dust * 0.24 * p.diameter ** 2 * Math.min(1, s ** 4);
+    const j = (k - 1) / 2;
+    const h =
+      (thickness[j] * (1 - u) + thickness[j + 1] * u) * (1 - v) +
+      (thickness[j + N] * (1 - u) + thickness[j + N + 1] * u) * v;
+    // A spherical void must fit between the two interfaces.
+    const d = p.bubble ? Math.min(p.diameter, 0.9 * h) : p.diameter;
+    const medium = p.bubble ? 1.333 : 1;
+    const ratio = (p.bubble ? 1 : 1.5) / medium;
+    const size = (Math.PI * medium * d) / lambda;
+    const contrast = ((ratio ** 2 - 1) / (ratio ** 2 + 2)) ** 2;
+    const q = (8 / 3) * contrast * size ** 4;
+    const area = ((Math.PI * d * d) / 4) * ((2 * q) / (2 + q));
+    // Approximate 90-degree scattering into a camera normal to the film.
+    const g = ((p.bubble ? 0.76 : 0.65) * size ** 2) / (4 + size ** 2);
+    const phase = (1 - g * g) / (1 + g * g) ** 1.5;
+    const neff = Math.exp(index[j]);
+    const kappa = (2 * Math.PI * Math.sqrt(neff * neff - 1)) / lambda;
+    const gap = 0.09 * p.depth;
+    const z = (p.depth - 0.5) * (h - d);
+    const overlap = p.bubble
+      ? Math.cos((Math.PI * z) / h) ** 2
+      : Math.exp(-2 * kappa * gap);
+    const offset = count++ * 4;
+    points[offset] = x / (N - 1);
+    points[offset + 1] = y / (N - 1);
+    points[offset + 2] = area * phase * overlap;
+    points[offset + 3] = area * phase;
+    // Keep extinction and in-plane rescattering in the transport grid.
+    const scattering = 0.09 * area * overlap;
     data[k] += scattering * (1 - u) * (1 - v);
     data[k + 2] += scattering * u * (1 - v);
     data[k + 2 * N] += scattering * (1 - u) * v;

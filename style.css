@@ -209,6 +209,8 @@ input::-webkit-slider-thumb {
 section {
   position: absolute;
   bottom: 88px;
+  max-height: calc(100dvh - 130px);
+  overflow: auto;
   width: min(330px, 93vw);
   padding: 24px;
 }

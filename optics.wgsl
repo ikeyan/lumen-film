@@ -97,13 +97,47 @@ fn beam(i:i32)->f32{return f32(density[clamp(i,0,1572863)])/16384.;}
  let uv=coord.xy/s.size;
  let pos=uv*vec2f(1536,1024);
  let i=i32(pos.x)+1536*i32(pos.y);
- let h=clamp(uv*128.-.5,vec2f(0.),vec2f(126.999));
- let k=i32(h.x)+128*i32(h.y);
- let bloom=mix(mix(halo[k],halo[k+1],fract(h.x)),mix(halo[k+128],halo[k+129],fract(h.x)),fract(h.y));
+ let bloom=indirect(uv);
  let grit=fract(52.982*fract(dot(coord.xy,vec2f(.06711,.005837))));
- let m=sampleFilm(uv).y;
+
  let direct=(beam(i)*.76+.12*(beam(i+1536)+beam(i-1536)))*(.8+uv.x*1.75);
- let light=(direct*(.18+m*.8)+.033*bloom)*(.79+.42*grit)*s.power;
+ let light=(direct*.192+.033*bloom)*(.79+.42*grit)*s.power;
  let rgb=s.rgb*light+vec3f(.051*light*light);
  return vec4f(vec3f(.012,.014,.027)+.013*grit+1.-exp(-rgb),1.);
+}
+
+fn indirect(uv:vec2f)->f32{
+ let h=clamp(uv*128.-.5,vec2f(0.),vec2f(126.999));
+ let k=i32(h.x)+128*i32(h.y);
+ return mix(mix(halo[k],halo[k+1],fract(h.x)),mix(halo[k+128],halo[k+129],fract(h.x)),fract(h.y));
+}
+
+// Resolve sub-grid scatterers only after both reciprocal sweeps.
+@group(0) @binding(8) var<storage,read> particles:array<vec4f>;
+struct Spot {
+ @builtin(position) position:vec4f,
+ @location(0) local:vec2f,
+ @location(1) energy:f32,
+}
+@vertex fn spotVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Spot{
+ let p=particles[instance];
+ let pos=min(p.xy*vec2f(1536,1024),vec2f(1534.99,1022.99));
+ let f=fract(pos);
+ let i=i32(pos.x)+1536*i32(pos.y);
+ let direct=mix(mix(beam(i),beam(i+1),f.x),mix(beam(i+1536),beam(i+1537),f.x),f.y);
+ // Weak uncoupled laser spill, with a widening Gaussian footprint.
+ let width=.018+.09*p.x;
+ let dy=(p.y-.46)/width;
+ let spill=.0036/width*exp(-2.*dy*dy);
+ let energy=(direct*p.z+(.009*indirect(p.xy)+spill)*p.w)*s.power*16.;
+ let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),
+                           vec2f(1,-1),vec2f(1,1),vec2f(-1,1))[vertex];
+ let radius=clamp(s.size.x/1050.,1.,2.2);
+ let uv=p.xy+corner*4.*radius/s.size;
+ return Spot(vec4f((uv*2.-1.)*vec2f(1,-1),0.,1.),corner*4.,energy);
+}
+@fragment fn spotFS(in:Spot)->@location(0) vec4f{
+ let r=dot(in.local,in.local);
+ let e=in.energy*(exp(-1.35*r)+.055*exp(-.23*r));
+ return vec4f(1.-exp(-s.rgb*e-vec3f(.051*e*e)),0.);
 }
