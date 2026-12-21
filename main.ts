@@ -1,3 +1,4 @@
+import { projectCup, finish, replay } from "./cup";
 import { frame, view, ruler } from "./camera";
 import { lengthUM } from "./film";
 import { initSettings } from "./settings";
@@ -71,6 +72,7 @@ el("restart").onclick = () => {
   settings.reset();
   if (state.paused) toggle();
   reset();
+  replay();
   home();
   mode(false);
   state.angle = 0;
@@ -248,6 +250,15 @@ function attach() {
   };
 }
 attach();
+for (const event of ["pointerdown", "wheel", "keydown"])
+  window.addEventListener(
+    event,
+    () => {
+      finish();
+      showScale();
+    },
+    { capture: true, passive: true },
+  );
 home();
 function resize() {
   frame(
@@ -300,6 +311,7 @@ async function start() {
       dirty = false;
 
       try {
+        projectCup(now);
         await draw(update(state.paused ? 0 : dt));
       } catch (error) {
         if (!fast) throw error;

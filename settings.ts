@@ -6,8 +6,8 @@ type Control = [Key, string, string, number, number, number, number, string];
 const tabs: Record<Tab, Control[]> = {
   laser: [
     ["wavelength", "laserNm", "波長", 400, 700, 1, 532, "nm"],
-    ["power", "power", "レーザーの明るさ", 0, 200, 1, 100, "%"],
-    ["beamAngle", "beamAngle", "ビーム角", 0, 180, 0.1, 44.4, "°"],
+    ["power", "power", "レーザーの明るさ", 0, 200, 1, 18, "%"],
+    ["beamAngle", "beamAngle", "ビーム角", 0, 180, 0.1, 1, "°"],
   ],
   film: [
     ["variation", "variation", "膜厚のゆらぎ", 0, 180, 1, 100, "%"],

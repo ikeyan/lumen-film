@@ -5,23 +5,24 @@ struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32
 @group(0) @binding(3) var<storage,read_write> tree:array<vec4f>;
 @group(0) @binding(4) var<storage,read_write> glow:array<f32>;
 fn sampleFilm(uv:vec2f)->vec2f{
- let pos=clamp(uv*287.,vec2f(0.),vec2f(286.999));
- let i=u32(pos.x)+u32(pos.y)*288;
+ let pos=clamp(uv*383.,vec2f(0.),vec2f(382.999));
+ let i=u32(pos.x)+u32(pos.y)*384;
  let f=fract(pos);
- return mix(mix(film[i],film[i+1],f.x),mix(film[i+288],film[i+289],f.x),f.y);
+ return mix(mix(film[i],film[i+1],f.x),mix(film[i+384],film[i+385],f.x),f.y);
 }
 @group(0) @binding(9) var<storage,read> surface:array<vec4f>;
 fn geometry(uv:vec2f)->vec4f{
- let pos=clamp(uv*287.,vec2f(0.),vec2f(286.999));
- let i=u32(pos.x)+u32(pos.y)*288;
+ let pos=clamp(uv*383.,vec2f(0.),vec2f(382.999));
+ let i=u32(pos.x)+u32(pos.y)*384;
  let f=fract(pos);
- return mix(mix(surface[i],surface[i+1],f.x),mix(surface[i+288],surface[i+289],f.x),f.y);
+ return mix(mix(surface[i],surface[i+1],f.x),mix(surface[i+384],surface[i+385],f.x),f.y);
 }
 @compute @workgroup_size(64)
 fn trace(@builtin(global_invocation_id) id:vec3u){
  let t=(f32(id.x)+.5)/2048.-1.;
- var pos=vec2f(0.,.46);
- var dir=vec2f(cos(t*s.halfAngle),sin(t*s.halfAngle));
+ let offset=((f32((id.x*251u)%4096u)+.5)/4096.-.5)*.012;
+ var pos=vec2f(.5)+.497*vec2f(cos(.37),-sin(.37))+offset*vec2f(sin(.37),cos(.37));
+ var dir=-vec2f(cos(t*s.halfAngle-.37),sin(t*s.halfAngle-.37));
  var flux=524288.*exp(-2.35*t*t);
  for(var step=0;step<2304;step++){
  let m=sampleFilm(pos);
@@ -34,7 +35,7 @@ fn trace(@builtin(global_invocation_id) id:vec3u){
  atomicAdd(&rays[i],u32(flux*(1.-fract(p.y))));
  atomicAdd(&rays[i+1536],u32(flux*fract(p.y)));
  pos+=dir/1536.;
- if(any(pos<vec2f(0.))||any(pos>=vec2f(1.,.999))){break;}
+ if(distance(pos,vec2f(.5))>=.5||any(pos>=vec2f(1.,.999))){break;}
  }
 }
 // One slab per dyadic length, row contiguous. Out-of-domain paths are black.
@@ -52,6 +53,7 @@ fn up(@builtin(global_invocation_id) id:vec3u){
  let k=slot(l,b,r,y);
  if(l==1){
  let p=cell(b,y);
+ if(distance(vec2f(p)+.5,vec2f(64.))>=64.){tree[k]=vec4f(0.);return;}
  var sum=0.;
  for(var j=0;j<8;j++){for(var i=0;i<12;i++){
  sum+=f32(atomicLoad(&rays[(p.y*8+j)*1536+p.x*12+i]));
@@ -130,6 +132,7 @@ fn illumination(uv:vec2f)->f32{
 // The common 1/(4 pi) normalization is absorbed into the exposure reference.
 @fragment fn fs(@builtin(position) coord:vec4f)->@location(0) f32{
  let flat=s.view.xy+coord.xy/s.size*s.view.zw;
+ if(distance(flat,vec2f(.5))>=.5){return 0.;}
  let uv=flat+geometry(flat).zw;
  if(any(uv<vec2f(0.))||any(uv>=vec2f(1.))){return 0.;}
  return illumination(uv)*(s.medium+geometry(uv).y);

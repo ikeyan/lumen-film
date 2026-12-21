@@ -1,6 +1,6 @@
 import { FilmMotion, shearSpeed, viscosity } from "./motion.ts";
-export const N = 288;
-export const lengthUM = 32000;
+export const N = 384;
+export const lengthUM = 100000;
 // Effective turbidity of the solution, 2 m^-1 at 532 nm (unmeasured).
 export function opticalDepth() {
   return state.turbidity * (lengthUM * 1e-6) * (532 / state.wavelength) ** 4;
@@ -14,11 +14,11 @@ export function spotRadius(w: number, h: number) {
 export const state = {
   angle: 0,
   wavelength: 532,
-  power: 1,
+  power: 0.18,
   variation: 1,
   humidity: 55,
   dust: 0,
-  beamAngle: 44.4,
+  beamAngle: 1,
 
   turbidity: 2,
   bubbles: 1,
@@ -48,13 +48,15 @@ const particles = Array.from({ length: 15360 }, (_, i) => {
   const bubble = i >= 9216;
   const normal =
     Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  const theta = 2 * Math.PI * rand(),
+    radius = 0.499 * Math.sqrt(rand());
   return {
     bubble,
     shiftX: 0,
     shiftY: 0,
     lift: 0,
-    x: rand(),
-    y: rand(),
+    x: 0.5 + radius * Math.cos(theta),
+    y: 0.5 + radius * Math.sin(theta),
     depth: rand(),
     diameter: Math.min(
       bubble ? 1.8 : 4,
@@ -96,10 +98,12 @@ type Jet = {
   normal: number;
   held: boolean;
   age: number;
+  phase: number;
 };
 const jets: Jet[] = [];
 export function beginWind(x: number, y: number, width: number, height: number) {
   releaseWind();
+  if ((x - 0.5) ** 2 + (y - 0.5) ** 2 > 0.25) return;
   const radius = Math.min(width, height) * 0.15;
   jets.push({
     x,
@@ -114,6 +118,7 @@ export function beginWind(x: number, y: number, width: number, height: number) {
     normal: 0,
     held: true,
     age: 0,
+    phase: 0,
   });
 }
 export function aimWind(dx: number, dy: number, reach: number) {
@@ -134,8 +139,9 @@ export function releaseWind() {
 function stepWind(dt: number) {
   for (let i = jets.length - 1; i >= 0; i--) {
     const j = jets[i],
-      k = -Math.expm1(-dt / (j.held ? 0.16 : 0.52));
+      k = -Math.expm1(-dt / (j.held ? 0.055 : 0.065));
     j.age += dt;
+    j.phase = 31 * j.x + 47 * j.y + field(3 * j.age, 11 * j.x + 29 * j.y);
     j.alongX += ((j.held ? j.u : 0) - j.alongX) * k;
     j.alongY += ((j.held ? j.v : 0) - j.alongY) * k;
     j.normal += ((j.held ? j.n : 0) - j.normal) * k;
@@ -169,7 +175,13 @@ function flow(x: number, y: number) {
       r2 = rx * rx + ry * ry;
     if (r2 > 24) continue;
     const f = Math.exp(-0.5 * r2);
-    const z = j.normal * f * j.sx * 0.48;
+    // Pressure modes with continuous, seeded phase noise.
+    const phase = j.phase;
+    const ripple =
+      Math.sin(39 * j.age + phase + 3 * rx - 2 * ry) +
+      Math.sin(57 * j.age - phase + 4 * ry + rx) +
+      Math.sin(73 * j.age + 2 * phase - 3 * rx - 4 * ry);
+    const z = j.normal * f * (0.005 + 0.00032 * ripple);
     depth += z;
     // First-order inverse of a local pinhole contraction around the impact.
     inverseX += ((x - j.x) * z) / 0.55;
@@ -180,7 +192,9 @@ function flow(x: number, y: number) {
       shearX += f * (j.alongX + rx * j.normal);
       shearY += f * (j.alongY + ry * j.normal);
     }
-    pressure += f * (j.normal + 0.5 * Math.hypot(j.alongX, j.alongY));
+    pressure +=
+      f *
+      (j.normal * (1 + 0.064 * ripple) + 0.5 * Math.hypot(j.alongX, j.alongY));
   }
   scratch.shearX = shearX;
   scratch.shearY = shearY;
@@ -190,6 +204,18 @@ function flow(x: number, y: number) {
   scratch.pressure = pressure;
   return scratch;
 }
+// Pin the rim. The parabolic compensation mode approximates uniform
+// gas pressure on a tensioned disk with a fixed boundary.
+const support = Float32Array.from({ length: N * N }, (_, i) =>
+  Math.max(
+    0,
+    1 -
+      4 *
+        (((i % N) / (N - 1) - 0.5) ** 2 +
+          (Math.floor(i / N) / (N - 1) - 0.5) ** 2),
+  ),
+);
+const area = support.reduce((a, b) => a + b, 0);
 let time = 0,
   dx = 0,
   dy = 0,
@@ -207,7 +233,7 @@ const index = new Float32Array(N * N),
 export function update(dt: number) {
   const background = opticalDepth();
   time += dt;
-  // micrometres, effective drainage speed relative to a 32 mm film
+  // micrometres, effective drainage speed relative to the cup diameter
   const evaporation = 0.006 * (1 - state.humidity / 100);
   water = 1 + (water - 1) * Math.exp(-2 * evaporation * dt);
   const gx = -Math.sin(state.angle),
@@ -220,30 +246,30 @@ export function update(dt: number) {
   stepWind(dt);
   motion.step(dt, jets, gx * drain, gy * drain);
   deformed = jets.length > 0;
+  let displaced = 0;
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
       const x = i / (N - 1),
         y = j / (N - 1),
         cell = j * N + i;
       const wind = flow(x, y);
-      heightField[cell] = wind.depth;
-      shape[cell * 4 + 2] = wind.inverseX;
-      shape[cell * 4 + 3] = wind.inverseY;
+      const edge = Math.min(1, support[cell] * 3);
+      const pin = edge * edge * (3 - 2 * edge);
+      displaced += heightField[cell] = wind.depth * pin;
+      shape[cell * 4 + 2] = wind.inverseX * pin;
+      shape[cell * 4 + 3] = wind.inverseY * pin;
       const a =
         (x - dx - motion.shiftX(x, y)) * scale +
         0.016 * Math.sin(y * scale * 13 + time * 0.21);
       const b =
         (y - dy - motion.shiftY(x, y)) * scale +
         0.012 * Math.cos(x * scale * 17 + time * 0.17);
-      const variation =
-        field(a * 21, b * 21) +
-        0.5 * field(a * 46, b * 46) +
-        0.19 * field(a * 74, b * 74);
+      const variation = field(a * 21, b * 21) + 0.5 * field(a * 46, b * 46);
       const h = Math.max(
         0.28,
         water * (1 + 0.13 * ((x - 0.5) * gx + (y - 0.5) * gy)) +
           0.22 * variation * state.variation -
-          0.09 * wind.pressure,
+          0.09 * wind.pressure * pin,
       );
       thickness[j * N + i] = h;
       const surfactant = (0.02 * 1.5) / h;
@@ -255,8 +281,17 @@ export function update(dt: number) {
             0.48 * ((state.wavelength * 0.001) / h) ** 2,
         ),
       );
-      data[2 * (j * N + i) + 1] = background;
+      data[2 * (j * N + i) + 1] = support[cell] > 0 ? background : 0;
     }
+  if (deformed) {
+    const mean = displaced / area;
+    for (let i = 0; i < N * N; i++) {
+      const lift = mean * support[i];
+      heightField[i] -= lift;
+      shape[4 * i + 2] -= (lift * ((i % N) / (N - 1) - 0.5)) / 0.55;
+      shape[4 * i + 3] -= (lift * (Math.floor(i / N) / (N - 1) - 0.5)) / 0.55;
+    }
+  }
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
       const p = j * N + i,
@@ -275,8 +310,7 @@ export function update(dt: number) {
           heightField[b] -
           4 * heightField[p]) *
         (N - 1) ** 2;
-      shape[4 * p + 1] =
-        i && j && i < N - 1 && j < N - 1 ? 0.008 * curvature ** 2 : 0;
+      shape[4 * p + 1] = support[p] > 0.012 ? 0.008 * curvature ** 2 : 0;
     }
   const lambda = state.wavelength * 0.001;
   count = 0;
@@ -305,6 +339,7 @@ export function update(dt: number) {
     if (!visible) continue;
     const px = px0 + du,
       py = py0 + dv;
+    if ((px - 0.5) ** 2 + (py - 0.5) ** 2 >= 0.25) continue;
     const x = wrap(px) * (N - 1),
       y = wrap(py) * (N - 1);
     const u = x % 1,

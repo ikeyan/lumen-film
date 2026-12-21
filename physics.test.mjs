@@ -19,15 +19,16 @@ for (const a of [0, 44.4, 90, 180]) {
   assert.equal(halfAngle(), (a * Math.PI) / 360);
   assert.ok(Number.isFinite(Math.sin(halfAngle())));
 }
+state.beamAngle = 1;
 const fixed = update(0).slice();
 frame(1200, 800, 3, 0.5, 0.5, 0.5, 0.5);
-assert.equal((view.w * 1200) / 1200, 1 / 3);
+assert.equal(view.w, 1200 / (552 * 3));
 assert.ok(Math.abs(view.w / 1200 - view.h / 800) < 1e-10);
 assert.deepEqual(update(0), fixed);
-const first = ruler(1200, 32);
+const first = ruler(1200, 100);
 frame(1200, 800, 1000, 0.5, 0.5, 0.5, 0.5);
 assert.equal(view.zoom, 6);
-assert.notEqual(ruler(1200, 32).label, first.label);
+assert.notEqual(ruler(1200, 100).label, first.label);
 frame(1200, 800, 0.01, 0.5, 0.5, 0.5, 0.5);
 assert.equal(view.zoom, 1);
 assert.deepEqual(update(0), fixed);
@@ -75,7 +76,7 @@ console.log(
 // This cancels ambient drift, gravity, evaporation and the elapsed clock.
 state.dust = 0;
 state.bubbles = 1;
-state.beamAngle = 44.4;
+state.beamAngle = 1;
 function history(tilt) {
   reset();
   if (tilt !== null) {
@@ -105,7 +106,7 @@ for (const tilt of [0, 100]) {
       sum += Math.hypot(xy[i] - free[i], xy[i + 1] - free[i + 1]);
       n++;
     }
-    return (sum / n) * 32000;
+    return (sum / n) * 100000;
   });
   assert.ok(displacement[1] > displacement[0]);
   assert.ok(displacement[2] > displacement[1]);
@@ -130,15 +131,51 @@ for (const tilt of [0, 100]) {
 reset();
 assert.deepEqual(update(0), fixed);
 import { shearSpeed } from "./motion.ts";
-const front = shearSpeed(1.5, 0.64, 0, 32000);
-const mid = shearSpeed(1.5, 0.64, 0.5, 32000);
-const back = shearSpeed(1.5, 0.64, 1, 32000);
+const front = shearSpeed(1.5, 0.64, 0, 100000);
+const mid = shearSpeed(1.5, 0.64, 0.5, 100000);
+const back = shearSpeed(1.5, 0.64, 1, 100000);
 assert.ok(front > mid && mid > back);
 assert.ok(
   front - back >
-    shearSpeed(1.5, 1.35, 0, 32000) - shearSpeed(1.5, 1.35, 1, 32000),
+    shearSpeed(1.5, 1.35, 0, 100000) - shearSpeed(1.5, 1.35, 1, 100000),
 );
 console.log(
   "Shear speed difference across accessible depths (µm/s)",
-  (front - back) * 32000,
+  (front - back) * 100000,
 );
+reset();
+beginWind(0.83, 0.31, 1, 1);
+const excursion = [];
+for (let i = 0; i < 24; i++) {
+  update(1 / 60);
+  const volume = heightField.reduce((a, z) => a + z, 0);
+  assert.ok(Math.abs(volume) / heightField.length < 1e-9);
+  assert.ok(heightField.some((z) => z < 0));
+  assert.ok(
+    heightField.every(
+      (z, k) =>
+        Math.abs(z) < 0.006 &&
+        (z === 0 ||
+          ((k % N) / (N - 1) - 0.5) ** 2 +
+            (Math.floor(k / N) / (N - 1) - 0.5) ** 2 <
+            0.25),
+    ),
+  );
+  assert.ok(
+    points
+      .subarray(0, count * 4)
+      .every(
+        (x, k) =>
+          k % 4 !== 0 || (x - 0.5) ** 2 + (points[k + 1] - 0.5) ** 2 <= 0.25,
+      ),
+  );
+  if (i >= 12)
+    excursion.push(
+      heightField[Math.round(0.31 * (N - 1)) * N + Math.round(0.83 * (N - 1))],
+    );
+}
+assert.ok(Math.max(...excursion) - Math.min(...excursion) > 0.0001);
+releaseWind();
+for (let i = 0; i < 8; i++) update(0.08);
+assert.ok(heightField.every((z) => z === 0));
+console.log("Pinned disk, volume constraint and pressure fluctuations passed");

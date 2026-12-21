@@ -30,10 +30,11 @@ export function cpu(canvas: HTMLCanvasElement) {
       angle = halfAngle();
     for (let r = 0; r < rays; r++) {
       const t = ((r + 0.5) * 2) / rays - 1;
-      let x = 0,
-        y = 0.46 * h,
-        vx = Math.cos(t * angle),
-        vy = Math.sin(t * angle),
+      const offset = ((((r * 149) % 2400) + 0.5) / 2400 - 0.5) * 0.012;
+      let x = w * (0.5 + 0.497 * Math.cos(0.37) + Math.sin(0.37) * offset),
+        y = h * (0.5 - 0.497 * Math.sin(0.37) + Math.cos(0.37) * offset),
+        vx = -Math.cos(t * angle - 0.37),
+        vy = -Math.sin(t * angle - 0.37),
         flux = (h / rays) * Math.exp(-2.35 * t * t);
       pathLoop: for (let step = 0; step < w * 1.5; step += 3) {
         const a = (x * (N - 1)) / w,
@@ -62,7 +63,12 @@ export function cpu(canvas: HTMLCanvasElement) {
           light[i + w + 1] += flux * fx * fy;
           x += vx;
           y += vy;
-          if (x < 0 || x >= w - 1 || y < 0 || y >= h - 1) break pathLoop;
+          if (
+            (x - w / 2) ** 2 + (y - h / 2) ** 2 >= (w * w) / 4 ||
+            x >= w - 1 ||
+            y >= h - 1
+          )
+            break pathLoop;
         }
       }
     }
@@ -100,6 +106,21 @@ export function cpu(canvas: HTMLCanvasElement) {
         ];
     }
     out.putImageData(frame, 0, 0);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    const dx = canvas.width / view.w,
+      dy = canvas.height / view.h;
+    ctx.beginPath();
+    ctx.ellipse(
+      (0.5 - view.x) * dx,
+      (0.5 - view.y) * dy,
+      dx / 2,
+      dy / 2,
+      0,
+      0,
+      2 * Math.PI,
+    );
+    ctx.clip();
     ctx.drawImage(
       screen,
       view.x * w,
@@ -111,6 +132,7 @@ export function cpu(canvas: HTMLCanvasElement) {
       canvas.width,
       canvas.height,
     );
+    ctx.restore();
   };
 }
 
@@ -163,6 +185,10 @@ function bounce(data: Float32Array, light: Float32Array, w: number, h: number) {
           const x = dx < 0 ? M - 1 - i : i,
             y = dy < 0 ? M - 1 - j : j,
             k = y * M + x;
+          if (((x + 0.5) / M - 0.5) ** 2 + ((y + 0.5) / M - 0.5) ** 2 >= 0.25) {
+            path[k] = 0;
+            continue;
+          }
           const prev =
             x - dx < 0 || x - dx >= M || y - dy < 0 || y - dy >= M
               ? 0

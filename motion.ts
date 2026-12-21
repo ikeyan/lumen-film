@@ -92,7 +92,10 @@ export class FilmMotion {
               rx = (x - jet.x) / jet.sx,
               ry = (y - jet.y) / jet.sy;
             const weight = Math.exp(-0.5 * (rx * rx + ry * ry));
-            const taper = Math.min(1, Math.min(x, 1 - x, y, 1 - y) * 12);
+            const taper = Math.min(
+              1,
+              Math.max(0, 0.5 - Math.hypot(x - 0.5, y - 0.5)) * 12,
+            );
             const tangent = ry * jet.alongX - rx * jet.alongY;
             const eddies =
               jet.normal *
@@ -109,6 +112,10 @@ export class FilmMotion {
         for (let j = 1; j < cells; j++)
           for (let i = 1; i < cells; i++) {
             const k = i + j * side;
+            if ((i / cells - 0.5) ** 2 + (j / cells - 0.5) ** 2 >= 0.25) {
+              this.next[k] = 0;
+              continue;
+            }
             const lap =
               src[k - 1] +
               src[k + 1] +

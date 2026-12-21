@@ -18,6 +18,20 @@ try {
   await page.waitForFunction(
     () => document.querySelector("small").textContent.length > 0,
   );
+  const projection = () =>
+    page.locator("#apparatus").evaluate((g) => {
+      const { a, d, e, f } = g.getCTM();
+      return { ratio: d / a, x: e, y: f };
+    });
+  await page.waitForSelector("#apparatus[transform]");
+  assert.ok((await projection()).ratio < 0.8);
+  await page.waitForFunction(
+    () => document.querySelector("#scale").style.visibility === "",
+  );
+  const top = await projection();
+  assert.equal(top.ratio, 1);
+  assert.equal(top.x, 195);
+  assert.equal(await page.inputValue("#beamAngle"), "1");
   await page.tap("#pause");
   assert.equal(await page.textContent("#live"), "PAUSED");
   const session = await page.context().newCDPSession(page);
