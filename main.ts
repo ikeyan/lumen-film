@@ -139,7 +139,7 @@ function attach() {
       const rotation = distance > 6 ? Math.atan2(v, u) : 0;
       const vector = pointer.querySelector("i")!;
       vector.hidden = distance < 32;
-      vector.style.width = Math.min(distance, reach) + "px";
+      vector.style.width = distance + "px";
       vector.style.transform = "rotate(" + rotation + "rad)";
       symbol.style.transform =
         "rotate(" +

@@ -20,6 +20,8 @@ for (const a of [0, 44.4, 90, 180]) {
   assert.ok(Number.isFinite(Math.sin(halfAngle())));
 }
 state.beamAngle = 1;
+assert.equal(state.strength, 3);
+state.strength = 1; // reference jet for the unit-displacement tests
 const fixed = update(0).slice();
 frame(1200, 800, 3, 0.5, 0.5, 0.5, 0.5);
 assert.equal(view.w, 1200 / (552 * 3));
@@ -211,3 +213,42 @@ for (const eye of [overhead, oblique]) {
   assert.ok(1 - fraction + survival(0.8) > 0.15);
 }
 console.log("Normalized phase, viewing angle and guided loss passed");
+
+import { bubbleDiameter, windGain } from "./film.ts";
+const band = (lo, hi) =>
+  Array.from({ length: 100000 }, (_, i) =>
+    bubbleDiameter((i + 0.5) / 100000),
+  ).filter((d) => d >= lo && d < hi).length;
+assert.ok(Math.abs(band(0.08, 0.12) / band(0.8, 1.2) - 10) < 0.01);
+assert.ok(windGain(3, 2) > windGain(3, 1));
+assert.ok(windGain(20, 1) > windGain(10, 1));
+assert.ok(Number.isFinite(windGain(Number.MAX_VALUE, 10)));
+function driven(drafts, drag) {
+  reset();
+  state.drafts = drafts;
+  state.strength = 3;
+  if (drag) {
+    beginWind(0.5, 0.5, 1, 1);
+    aimWind(drag, 0, 100);
+  }
+  for (let k = 0; k < 12; k++) update(0.05);
+  const pts = points.slice(0, count * 4);
+  assert.ok(pts.every(Number.isFinite));
+  update(0);
+  assert.deepEqual(points.slice(0, count * 4), pts);
+  return pts;
+}
+const quiet = driven(0, 0);
+assert.equal(quiet.length, 15360 * 4);
+function travel(pts) {
+  let dist = 0;
+  for (let i = 0; i < pts.length; i += 4)
+    dist += Math.hypot(quiet[i] - pts[i], quiet[i + 1] - pts[i + 1]);
+  return (dist * 4) / pts.length;
+}
+const air = driven(1, 0);
+assert.deepEqual(air, driven(1, 0));
+assert.ok(travel(air) > 1e-6);
+const horizontal = travel(driven(0, 100));
+assert.ok(travel(driven(0, 200)) > horizontal);
+console.log("Power law, extended wind range and ambient air passed");

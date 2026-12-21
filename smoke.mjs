@@ -14,6 +14,21 @@ try {
   await page.route("http://localhost/", (route) =>
     route.fulfill({ path: "docs/index.html", contentType: "text/html" }),
   );
+  // Record the first projection before the browser automation round trip.
+  await page.addInitScript(() => {
+    const first = new MutationObserver(() => {
+      const g = document.querySelector("#apparatus[transform]");
+      if (!g) return;
+      const { a, d } = g.getCTM();
+      window.firstProjectionRatio = d / a;
+      first.disconnect();
+    });
+    first.observe(document, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["transform"],
+    });
+  });
   await page.goto("http://localhost/");
   await page.waitForFunction(
     () => document.querySelector("small").textContent.length > 0,
@@ -24,7 +39,7 @@ try {
       return { ratio: d / a, x: e, y: f };
     });
   await page.waitForSelector("#apparatus[transform]");
-  assert.ok((await projection()).ratio < 0.8);
+  assert.ok(await page.evaluate(() => window.firstProjectionRatio < 0.8));
   await page.waitForFunction(
     () => document.querySelector("#scale").style.visibility === "",
   );
@@ -157,6 +172,14 @@ try {
   await page.locator("#turbidity").fill("2");
   assert.ok((await snapshot()) === bubbles);
   await tab("air");
+  const stillAir = await diagram();
+  assert.equal(await page.inputValue("#drafts"), "0");
+  await page.locator("#drafts").fill("100");
+  assert.notEqual(await diagram(), stillAir);
+  assert.equal(await page.getAttribute("#strength", "max"), null);
+  await page.locator("#strength").fill("22.5");
+  await page.tap('[aria-label="送風を強く"]');
+  assert.ok(Number(await page.inputValue("#strength")) > 22.5);
   const air = await diagram();
   await page.locator("#humidity").fill("30");
   assert.notEqual(await diagram(), air);
@@ -164,6 +187,8 @@ try {
   await page.tap("#restart");
   assert.equal(await page.inputValue("#nm"), "532");
   assert.equal(await page.inputValue("#humidity"), "55");
+  assert.equal(await page.inputValue("#strength"), "3");
+  assert.equal(await page.inputValue("#drafts"), "0");
   assert.equal(await page.inputValue("#dustLevel"), "0");
   assert.equal(await page.inputValue("#bubbles"), "100");
   assert.equal(

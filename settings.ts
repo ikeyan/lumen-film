@@ -15,7 +15,10 @@ const tabs: Record<Tab, Control[]> = {
     ["bubbles", "bubbles", "マイクロバブル", 0, 200, 1, 100, "%"],
     ["dust", "dustLevel", "ほこり", 0, 200, 1, 0, "%"],
   ],
-  air: [["humidity", "humidity", "相対湿度", 0, 100, 1, 55, "%"]],
+  air: [
+    ["humidity", "humidity", "相対湿度", 0, 100, 1, 55, "%"],
+    ["drafts", "drafts", "実験中の気流", 0, 200, 1, 0, "%"],
+  ],
 };
 export function initSettings(dirty: () => void) {
   const controls = document.querySelector("#controls")!;
@@ -55,9 +58,11 @@ export function initSettings(dirty: () => void) {
         const scale = key === "power" ? 2.5 : key === "variation" ? 0.6 : 1;
         state[key] = unit === "%" && key !== "humidity" ? scale * (v / 100) : v;
         const text =
-          (key === "power" ? Math.round(v) : v) +
-          (unit === "°" ? "" : " ") +
-          unit;
+          key === "drafts" && !v
+            ? "オフ"
+            : (key === "power" ? Math.round(v) : v) +
+              (unit === "°" ? "" : " ") +
+              unit;
         label.querySelector("output")!.textContent = text;
         input.setAttribute("aria-valuetext", text);
         input.style.setProperty(
@@ -80,6 +85,36 @@ export function initSettings(dirty: () => void) {
       change();
     }
   }
+  const wind = document.createElement("div");
+  wind.className = "strength";
+  wind.innerHTML =
+    '<label for="strength">送風の強さ</label><button type="button" aria-label="送風を弱く">−</button><input id="strength" type="number" min="0" step="any" inputmode="decimal" value="3"><span>倍</span><button type="button" aria-label="送風を強く">＋</button>';
+  controls.querySelector("#air")!.append(wind);
+  const strength = wind.querySelector("input")!;
+  strength.oninput = () => {
+    const value = strength.valueAsNumber;
+    if (!Number.isFinite(value) || value < 0) return;
+    state.strength = value;
+    draw();
+    dirty();
+  };
+  strength.onchange = () => {
+    strength.value = String(state.strength);
+  };
+  wind.querySelectorAll("button").forEach(
+    (button, i) =>
+      (button.onclick = () => {
+        const step =
+          state.strength >= 10
+            ? Math.pow(10, Math.floor(Math.log10(state.strength)) - 1)
+            : 0.5;
+        const next = Math.max(0, state.strength + (i ? step : -step));
+        if (Number.isFinite(next)) {
+          strength.value = String(next);
+          strength.dispatchEvent(new Event("input"));
+        }
+      }),
+  );
   select(tab);
   return {
     draw,

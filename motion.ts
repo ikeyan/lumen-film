@@ -79,12 +79,12 @@ export class FilmMotion {
   // jet generates weaker asymmetric eddies around the stagnation point.
   step(dt: number, jets: Forcing[], gx: number, gy: number) {
     if (dt <= 0) return;
-    const jet = jets.find((j) => j.held);
-    if (jet) this.running = this.mixed = true;
+    const active = jets.filter((j) => j.held);
+    if (active.length) this.running = this.mixed = true;
     if (!this.mixed) return;
     if (this.running) {
       this.force.fill(0);
-      if (jet) {
+      for (const jet of active) {
         for (let j = 1; j < cells; j++)
           for (let i = 1; i < cells; i++) {
             const x = i / cells,
@@ -100,7 +100,7 @@ export class FilmMotion {
             const eddies =
               jet.normal *
               (0.35 * rx * ry + 0.12 * Math.sin(2.8 * jet.age + 2 * rx));
-            this.force[j * side + i] =
+            this.force[j * side + i] +=
               0.21 * jet.sx * jet.sy * weight * taper * (tangent + eddies);
           }
       }
@@ -137,7 +137,7 @@ export class FilmMotion {
           this.v[k] = (p[k - 1] - p[k + 1]) * cells * 0.5;
           peak = Math.max(peak, Math.abs(this.u[k]), Math.abs(this.v[k]));
         }
-      if (!jet && peak < 1e-6) {
+      if (!active.length && peak < 1e-6) {
         this.running = false;
         this.u.fill(0);
         this.v.fill(0);
@@ -158,6 +158,9 @@ export class FilmMotion {
       }
     [this.offsetX, this.workX] = [this.workX, this.offsetX];
     [this.offsetY, this.workY] = [this.workY, this.offsetY];
+  }
+  get active() {
+    return this.running;
   }
   shiftX(x: number, y: number) {
     return this.mixed ? sample(this.offsetX, x, y) : 0;

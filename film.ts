@@ -17,6 +17,8 @@ export const state = {
   power: 2.5,
   variation: 0.6,
   humidity: 55,
+  drafts: 0,
+  strength: 3,
   dust: 0,
   beamAngle: 1,
 
@@ -44,7 +46,12 @@ function field(x: number, y: number) {
   );
 }
 // Diameters and distances in micrometres. Keep stable identities as density changes.
-const particles = Array.from({ length: 15360 }, (_, i) => {
+// Inverse CDF for dN/dd proportional to d^-2 on [0.08, 1.2] µm.
+export function bubbleDiameter(u: number) {
+  return 1 / ((1 - u) / 0.08 + u / 1.2);
+}
+const bubbleCount = 15360;
+const particles = Array.from({ length: 9216 + 2 * bubbleCount }, (_, i) => {
   const bubble = i >= 9216;
   const normal =
     Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
@@ -58,11 +65,10 @@ const particles = Array.from({ length: 15360 }, (_, i) => {
     x: 0.5 + radius * Math.cos(theta),
     y: 0.5 + radius * Math.sin(theta),
     depth: rand(),
-    diameter: Math.min(
-      bubble ? 1.8 : 4,
-      (bubble ? 0.64 : 0.32) * Math.exp((bubble ? 0.38 : 0.73) * normal),
-    ),
-    rank: bubble ? (i - 9216) / 3072 : i / 4608,
+    diameter: bubble
+      ? bubbleDiameter(rand())
+      : Math.min(4, 0.32 * Math.exp(0.73 * normal)),
+    rank: bubble ? (i - 9216) / bubbleCount : i / 4608,
   };
 });
 // xy = film coordinates, z = integrated 90° scattering weight in µm², w = padding
@@ -93,6 +99,7 @@ type Jet = {
   u: number;
   v: number;
   n: number;
+  extension: number;
   alongX: number;
   alongY: number;
   normal: number;
@@ -113,6 +120,7 @@ export function beginWind(x: number, y: number, width: number, height: number) {
     u: 0,
     v: 0,
     n: 1,
+    extension: 1,
     alongX: 0,
     alongY: 0,
     normal: 0,
@@ -126,6 +134,7 @@ export function aimWind(dx: number, dy: number, reach: number) {
   const d = Math.hypot(dx, dy);
   const tilt = (Math.min(d / reach, 1) * Math.PI) / 2;
   if (j?.held) {
+    j.extension = Math.max(1, d / reach);
     j.u = d ? (Math.sin(tilt) * dx) / d : 0;
     j.v = d ? (Math.sin(tilt) * dy) / d : 0;
     j.n = Math.cos(tilt);
@@ -136,15 +145,56 @@ export function releaseWind() {
   const j = jets.at(-1);
   if (j) j.held = false;
 }
+export function windGain(strength: number, extension: number) {
+  const value = strength * extension;
+  return value <= 4
+    ? value
+    : 4 +
+        Math.log1p(
+          4 * (Math.log(strength) + Math.log(extension) - Math.log(4)),
+        );
+}
+// Two smooth stochastic drivers of the depth-averaged liquid. No air grid.
+function drafts(t: number, level: number) {
+  const n = (speed: number, key: number) => field(t * speed, key);
+  const pulse = Math.max(0, n(0.83, 41)) ** 2;
+  return [
+    {
+      x: 0.82 + 0.045 * n(0.5, 53),
+      y: 0.34 + 0.06 * n(0.7, 50),
+      sx: 0.155,
+      sy: 0.155,
+      alongX: level * 0.12 * n(1.4, 60),
+      alongY: level * (-0.12 + 0.09 * n(0.9, 62)),
+      normal: 0,
+      held: true,
+      age: t,
+    },
+    {
+      x: 0.47 + 0.24 * n(0.32, 83),
+      y: 0.51 + 0.22 * n(0.37, 85),
+      sx: 0.24,
+      sy: 0.24,
+      alongX: level * (0.09 * n(1.1, 94) + 0.38 * pulse),
+      alongY: level * (0.12 * n(0.74, 98) - 0.28 * pulse),
+      normal: 0,
+      held: true,
+      age: t,
+    },
+  ];
+}
 function stepWind(dt: number) {
   for (let i = jets.length - 1; i >= 0; i--) {
     const j = jets[i],
       k = -Math.expm1(-dt / (j.held ? 0.055 : 0.065));
     j.age += dt;
     j.phase = 31 * j.x + 47 * j.y + field(3 * j.age, 11 * j.x + 29 * j.y);
-    j.alongX += ((j.held ? j.u : 0) - j.alongX) * k;
-    j.alongY += ((j.held ? j.v : 0) - j.alongY) * k;
-    j.normal += ((j.held ? j.n : 0) - j.normal) * k;
+    // Keep increasing beyond horizontal. Compress extreme inputs to keep
+    // grid velocities finite without clipping at a fixed gesture length.
+    const gain = j.held ? windGain(state.strength, j.extension) : 0;
+    j.alongX += (gain * j.u - j.alongX) * k;
+    j.alongY += (gain * j.v - j.alongY) * k;
+    j.normal += (gain * j.n - j.normal) * k;
     if (!j.held && Math.hypot(j.alongX, j.alongY, j.normal) < 0.001)
       jets.splice(i, 1);
   }
@@ -244,7 +294,12 @@ export function update(dt: number) {
   dx += gx * dt * drain;
   dy += gy * dt * drain;
   stepWind(dt);
-  motion.step(dt, jets, gx * drain, gy * drain);
+  motion.step(
+    dt,
+    state.drafts > 0 ? [...jets, ...drafts(time, state.drafts)] : jets,
+    gx * drain,
+    gy * drain,
+  );
   deformed = jets.length > 0;
   let displaced = 0;
   for (let j = 0; j < N; j++)
@@ -316,6 +371,7 @@ export function update(dt: number) {
   count = 0;
   for (const p of particles) {
     const visible = p.rank < (p.bubble ? state.bubbles : state.dust);
+    if (!visible && !motion.active && !deformed && !p.lift) continue;
     const mobility = p.bubble ? 0.92 : 1;
     const px0 = wrap(p.x + dx * mobility + p.shiftX),
       py0 = wrap(p.y + dy * mobility + p.shiftY);

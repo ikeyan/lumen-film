@@ -83,7 +83,7 @@ function film() {
  ${repeat(bubbleCount, (i) => {
    const [x, base] = bubbles[i],
      y = base + wave(x),
-     r = 2.8 + ((i * 13) % 7) * 0.35;
+     r = i === 0 ? 4.6 : 1.4 + 3.6 * (((i * 13) % 7) / 6) ** 3;
    return `<circle cx="${x}" cy="${y}" r="${r}" stroke="#b1daff" fill="#101f35"/><circle cx="${x - r * 0.35}" cy="${y - r * 0.35}" r="1" fill="#fff"/>`;
  })}
  <path d="${ray}" stroke="#efe7ff" stroke-width="1.6"/>
@@ -109,7 +109,10 @@ function air() {
     Math.min(1, Math.max(0, (h - threshold + 3) / 6));
   const dry = 1 - fade(40),
     wet = fade(70);
-  return `<g transform="translate(162 94)">
+  const gain = Math.log1p(state.strength);
+  const gust = state.drafts;
+  return `<g transform="translate(-40 16) scale(.79)">
+ <g transform="translate(162 94)">
  <path d="M-74 0A74 74 0 0 1 74 0" stroke="#45495f" stroke-width="6"/>
  <path d="M-74 0A74 74 0 0 1 74 0" stroke="#94caff" stroke-width="6" pathLength="100" stroke-dasharray="${h} 100"/>
  ${repeat(51, (i) => `<path d="M-64 0h${i % 5 ? 4 : 12}" transform="rotate(${i * 3.6})" stroke="#a6afc7" stroke-width="${i % 5 ? 1 : 2.5}"/>`)}
@@ -120,6 +123,12 @@ function air() {
  <text x="162" y="130" text-anchor="middle" style="font-size:15px" opacity="${1 - dry - wet}">湿度</text>
  <g transform="translate(162 129)" stroke="#89cfff" stroke-width="2" opacity="${wet}">
  <path d="M-19 0A19 16 0 0 1 19 0q-5-5-10 0Q4-5 0 0Q-5-5-9 0Q-14-5-19 0Z" fill="#315680"/>
- <path d="M0 -19v3M0 0v13a4 4 0 0 1-8 0M-25 -14l-2 5M-16 -22l-2 5M15 -21l-2 4M25 -13l-2 6M-26 2l-2 5M25 2l-2 5"/></g>`;
+ <path d="M0 -19v3M0 0v13a4 4 0 0 1-8 0M-25 -14l-2 5M-16 -22l-2 5M15 -21l-2 4M25 -13l-2 6M-26 2l-2 5M25 2l-2 5"/></g></g>
+ <g transform="translate(240 46)" stroke="#ad98ff" stroke-width="${1 + gain}" opacity="${state.strength ? 1 : 0.2}">
+ <path d="M-35 -10H5a9 9 0 1 0-9-9M-45 0H30a9 9 0 1 0-9-9M-26 10H12a8 8 0 1 1-8 8" />
+ </g><text x="240" y="85" text-anchor="middle">送風</text>
+ <g stroke="#82dbff" stroke-width="1.7" opacity="${gust ? 0.85 : 0.2}">
+ ${repeat(3, (i) => `<path d="M180 ${102 + i * 9} q15 ${-5 * gust},30 0t30 0t30 0t30 0" stroke-dasharray="11 5" style="${gust ? "animation:flow " + 1.4 / (0.3 + gust + i * 0.14) + "s linear infinite" : ""}"/>`)}
+ </g><text x="240" y="144" text-anchor="middle">実験中の気流</text>`;
 }
 export const diagrams = { laser, film, air };
