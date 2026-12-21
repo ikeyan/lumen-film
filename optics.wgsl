@@ -1,4 +1,4 @@
-struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32}
+struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32, slope:f32}
 @group(0) @binding(0) var<uniform> s:Settings;
 @group(0) @binding(1) var<storage,read> film:array<vec2f>;
 @group(0) @binding(2) var<storage,read_write> rays:array<atomic<u32>>;
@@ -14,7 +14,7 @@ fn sampleFilm(uv:vec2f)->vec2f{
 fn trace(@builtin(global_invocation_id) id:vec3u){
  let t=(f32(id.x)+.5)/2048.-1.;
  var y=.46;
- var v=t*.408;
+ var v=t*s.slope;
  var flux=524288.*exp(-2.35*t*t);
  for(var x=0;x<1536;x++){
  let m=sampleFilm(vec2f(f32(x)/1536.,y));

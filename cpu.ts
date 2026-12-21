@@ -4,7 +4,7 @@ import {
   opticalDepth,
   spotRadius,
   lengthUM,
-  cameraGain,
+  beamSlope,
   color,
   points,
   count,
@@ -22,11 +22,12 @@ export function cpu(canvas: HTMLCanvasElement) {
       light = new Float32Array(w * h);
     }
     light.fill(0);
-    const rays = 2400;
+    const rays = 2400,
+      slope = beamSlope();
     for (let r = 0; r < rays; r++) {
       const t = ((r + 0.5) * 2) / rays - 1;
       let y = 0.46 * h,
-        v = (0.408 * t * h) / w,
+        v = (slope * t * h) / w,
         flux = (h / rays) * Math.exp(-2.35 * t * t);
       for (let x = 0; x < w; x += 3) {
         const a = (x * (N - 1)) / w,
@@ -76,7 +77,7 @@ export function cpu(canvas: HTMLCanvasElement) {
       }
     }
     const pixels = new Uint32Array(frame.data.buffer);
-    const gain = cameraGain();
+    const gain = state.power;
     for (let i = 0; i < light.length; i++) {
       const signal = light[i] * gain;
       pixels[i] =

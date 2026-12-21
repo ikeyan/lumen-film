@@ -167,7 +167,8 @@ input {
   cursor: pointer;
   accent-color: #af99ff;
 }
-#nm {
+#nm,
+#laserNm {
   background: linear-gradient(
     90deg,
     #9c44ff,
@@ -200,15 +201,7 @@ input::-webkit-slider-thumb {
   text-shadow: 0 1px 6px #000;
 }
 section {
-  position: absolute;
-  bottom: 88px;
-  max-height: calc(100dvh - 130px);
   overflow: auto;
-  width: min(330px, 93vw);
-  padding: 24px;
-}
-section label {
-  margin: 22px 0;
 }
 small {
   color: #abaaba;
@@ -276,5 +269,228 @@ small {
   }
   footer {
     bottom: max(22px, env(safe-area-inset-bottom));
+  }
+}
+section {
+  position: fixed;
+  right: 3.2vw;
+  bottom: calc(max(5vh, env(safe-area-inset-bottom)) + 88px);
+  width: min(426px, 94vw);
+  max-height: calc(95dvh - 110px);
+  padding: 16px 20px;
+  background: #12141ef7;
+  scrollbar-width: thin;
+}
+.tabs {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.tabs button {
+  height: 36px;
+  flex: 1;
+  white-space: nowrap;
+  border: none;
+  border-radius: 11px;
+  background: none;
+  color: #afb1c6;
+}
+.tabs button[aria-pressed="true"] {
+  background: #a78aff25;
+  color: #d2c1ff;
+}
+.tabs button:hover {
+  background: #ffffff12;
+}
+.tabs #close {
+  position: static;
+  flex: 0 0 32px;
+  padding: 0;
+  margin-left: 6px;
+}
+#diagram {
+  background: radial-gradient(ellipse at center, #141827, #090a12);
+  border-radius: 14px;
+  margin: 14px 0 18px;
+  border: 1px solid #ffffff0e;
+}
+#diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 185px;
+  stroke: none;
+  stroke-width: 1.3;
+}
+#diagram text {
+  font:
+    12px system-ui,
+    sans-serif;
+  fill: #d6daef;
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+#controls > div:not([hidden]) {
+  display: grid;
+  gap: 10px 20px;
+}
+#controls #film:not([hidden]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+section label {
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  font-size: 13px;
+}
+section output {
+  font-size: 13px;
+}
+#film label {
+  display: block;
+}
+#film label:nth-child(2) span {
+  font-size: 11px;
+}
+section input {
+  grid-column: 1/-1;
+  box-sizing: content-box;
+  border-block: 12px solid transparent;
+  background: linear-gradient(
+      to right,
+      #ab95fa var(--progress),
+      #343746 var(--progress)
+    )
+    padding-box;
+  margin: 3px 0 0;
+  touch-action: pan-y;
+}
+#laserNm {
+  background-clip: padding-box;
+}
+section small {
+  display: block;
+  border-top: 1px solid #ffffff14;
+  padding-top: 12px;
+  margin-top: 12px;
+  text-align: center;
+  font: 11px monospace;
+  letter-spacing: 0.4px;
+}
+#pointer.wind {
+  border: none;
+  filter: drop-shadow(0 1px 4px #000);
+  color: #fff;
+}
+#pointer.wind svg {
+  width: 36px;
+  height: 36px;
+}
+@media (max-width: 1050px) {
+  section {
+    right: 50%;
+    transform: translateX(50%);
+    bottom: calc(max(5vh, env(safe-area-inset-bottom)) + 84px);
+    max-height: calc(100dvh - 135px);
+  }
+}
+@media (max-width: 600px) {
+  section {
+    bottom: calc(max(22px, env(safe-area-inset-bottom)) + 76px);
+    padding: 12px 14px;
+    max-height: calc(100dvh - 118px);
+  }
+  #controls > div:not([hidden]) {
+    gap: 7px 14px;
+  }
+  #film label {
+    font-size: 12px;
+  }
+  #film output {
+    font-size: 12px;
+  }
+  #diagram {
+    margin: 10px 0 15px;
+  }
+}
+@media (max-width: 395px) {
+  #film label:nth-child(2) span {
+    font-size: 10px;
+  }
+  #film label:nth-child(2) output {
+    font-size: 11px;
+  }
+}
+@media (max-height: 570px) {
+  section {
+    bottom: 8px;
+    max-height: calc(100dvh - 16px);
+    width: min(750px, 96vw);
+    padding: 10px 14px;
+  }
+  section:not([hidden]) {
+    display: grid;
+    grid-template-columns: 40% 1fr;
+    gap: 10px 18px;
+  }
+  .tabs,
+  section small {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  #diagram {
+    margin: 0;
+    align-self: center;
+  }
+  #controls > div:not([hidden]) {
+    gap: 4px 12px;
+  }
+}
+
+#pointer i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, transparent 20px, #bba8ff 30px, #fff);
+  height: 2px;
+}
+#pointer i:after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid white;
+  border-right: 2px solid white;
+  transform: rotate(45deg);
+}
+#pointer.wind svg {
+  color: #d4c6ff;
+}
+#film label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+}
+#film input {
+  flex: 0 0 100%;
+}
+@media (max-height: 570px) and (min-width: 600px) {
+  section {
+    right: 50%;
+    transform: translateX(50%);
+  }
+}
+@media (max-height: 570px) and (max-width: 599px) {
+  section:not([hidden]) {
+    display: block;
   }
 }

@@ -4,8 +4,8 @@ export const lengthUM = 20000;
 export function opticalDepth() {
   return state.turbidity * (lengthUM * 1e-6) * (532 / state.wavelength) ** 4;
 }
-export function cameraGain() {
-  return state.power * 2 ** state.exposure;
+export function beamSlope() {
+  return Math.tan((state.beamAngle * Math.PI) / 360);
 }
 export function spotRadius(w: number, h: number) {
   return Math.max(0.7, Math.sqrt((w * h) / (1536 * 1024)));
@@ -17,7 +17,9 @@ export const state = {
   variation: 1,
   humidity: 55,
   dust: 0,
-  exposure: 0,
+  beamAngle: 44.4,
+  refraction: 11.6,
+  drainage: 9,
   turbidity: 2,
   bubbles: 1,
   paused: false,
@@ -62,11 +64,76 @@ const particles = Array.from({ length: 6000 }, (_, i) => {
 export const points = new Float32Array(particles.length * 4);
 export let count = 0;
 const thickness = new Float32Array(N * N);
-const wind: { x: number; y: number; u: number; v: number; age: number }[] = [];
-export function blow(x: number, y: number, u: number, v: number) {
-  const k = 0.04 / Math.max(0.035, Math.hypot(u, v));
-  wind.push({ x, y, u: u * k, v: v * k, age: 0 });
-  if (wind.length > 12) wind.shift();
+// One fixed origin per gesture. The target is a unit vector in screen space.
+type Jet = {
+  x: number;
+  y: number;
+  sx: number;
+  sy: number;
+  u: number;
+  v: number;
+  n: number;
+  alongX: number;
+  alongY: number;
+  normal: number;
+  held: boolean;
+};
+const jets: Jet[] = [];
+export function beginWind(x: number, y: number, width: number, height: number) {
+  releaseWind();
+  const radius = Math.min(width, height) * 0.15;
+  jets.push({
+    x,
+    y,
+    sx: radius / width,
+    sy: radius / height,
+    u: 0,
+    v: 0,
+    n: 1,
+    alongX: 0,
+    alongY: 0,
+    normal: 0,
+    held: true,
+  });
+}
+export function aimWind(dx: number, dy: number, reach: number) {
+  const j = jets.at(-1);
+  const d = Math.hypot(dx, dy);
+  const tilt = (Math.min(d / reach, 1) * Math.PI) / 2;
+  if (j?.held) {
+    j.u = d ? (Math.sin(tilt) * dx) / d : 0;
+    j.v = d ? (Math.sin(tilt) * dy) / d : 0;
+    j.n = Math.cos(tilt);
+  }
+  return tilt;
+}
+export function releaseWind() {
+  const j = jets.at(-1);
+  if (j) j.held = false;
+}
+function stepWind(dt: number) {
+  for (let i = jets.length - 1; i >= 0; i--) {
+    const j = jets[i],
+      k = -Math.expm1(-dt / (j.held ? 0.16 : 0.52));
+    j.alongX += ((j.held ? j.u : 0) - j.alongX) * k;
+    j.alongY += ((j.held ? j.v : 0) - j.alongY) * k;
+    j.normal += ((j.held ? j.n : 0) - j.normal) * k;
+    if (!j.held && Math.hypot(j.alongX, j.alongY, j.normal) < 0.001)
+      jets.splice(i, 1);
+  }
+}
+// Normal impact moves liquid radially. Tangential flow advects it downstream.
+function deflect(x: number, y: number, sign: number) {
+  let a = 0,
+    b = 0;
+  for (const j of jets) {
+    const rx = (x - j.x) / j.sx,
+      ry = (y - j.y) / j.sy;
+    const f = sign * 0.24 * Math.exp(-0.5 * (rx * rx + ry * ry));
+    a += j.sx * f * (j.alongX + j.normal * rx);
+    b += j.sy * f * (j.alongY + j.normal * ry);
+  }
+  return [a, b];
 }
 let time = 0,
   dx = 0,
@@ -75,7 +142,7 @@ let time = 0,
 export function reset() {
   time = dx = dy = 0;
   water = 1.5;
-  wind.length = 0;
+  jets.length = 0;
 }
 // The transverse log-index derivative drives the paraxial rays.
 const index = new Float32Array(N * N),
@@ -88,22 +155,22 @@ export function update(dt: number) {
   water = 1 + (water - 1) * Math.exp(-2 * evaporation * dt);
   const gx = -Math.sin(state.angle),
     gy = Math.cos(state.angle);
-  const drain = ((1000 * 9.81 * (water * 1e-6) ** 2) / (3 * 0.0012 * 0.02)) * 9;
+  const drain =
+    ((1000 * 9.81 * (water * 1e-6) ** 2) / (3 * 0.0012 * 0.02)) *
+    state.drainage;
   dx += gx * dt * drain;
   dy += gy * dt * drain;
-  for (const w of wind) w.age += dt;
-  while (wind.length && wind[0].age > 5) wind.shift();
+  stepWind(dt);
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
       const x = i / N,
         y = j / N;
       let a = x - dx + 0.016 * Math.sin(y * 13 + time * 0.21),
         b = y - dy + 0.012 * Math.cos(x * 17 + time * 0.17);
-      for (const w of wind) {
-        const r = ((x - w.x) ** 2 + (y - w.y) ** 2) * 33;
-        const f = (1 - Math.exp(-w.age * 9)) * Math.exp(-w.age * 1.1 - r);
-        a -= w.u * f;
-        b -= w.v * f;
+      if (jets.length) {
+        const [u, v] = deflect(x, y, -1);
+        a += u;
+        b += v;
       }
       const variation =
         field(a * 21, b * 21) +
@@ -129,7 +196,7 @@ export function update(dt: number) {
   for (let j = 1; j < N - 1; j++)
     for (let i = 0; i < N; i++) {
       const p = j * N + i;
-      data[2 * p] = (index[p + N] - index[p - N]) * N * 0.5 * 11.6;
+      data[2 * p] = (index[p + N] - index[p - N]) * N * 0.5 * state.refraction;
     }
   const lambda = state.wavelength * 0.001;
   count = 0;
@@ -138,11 +205,10 @@ export function update(dt: number) {
     const mobility = p.bubble ? 0.92 : 1;
     let px = (p.x + dx * mobility + 2) % 1,
       py = (p.y + dy * mobility + 2) % 1;
-    for (const w of wind) {
-      const r = ((px - w.x) ** 2 + (py - w.y) ** 2) * 33;
-      const f = (1 - Math.exp(-w.age * 9)) * Math.exp(-w.age * 1.1 - r);
-      px += w.u * f;
-      py += w.v * f;
+    if (jets.length) {
+      const [du, dv] = deflect(px, py, 1);
+      px += du;
+      py += dv;
     }
     const x = ((px + 2) % 1) * (N - 1),
       y = ((py + 2) % 1) * (N - 1);

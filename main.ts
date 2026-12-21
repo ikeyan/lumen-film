@@ -1,4 +1,5 @@
-import { state, update, reset, blow } from "./film";
+import { initSettings } from "./settings";
+import { state, update, reset, beginWind, aimWind, releaseWind } from "./film";
 import { gpu } from "./gpu";
 import { cpu } from "./cpu";
 const el = (id: string) => document.getElementById(id)!;
@@ -29,13 +30,16 @@ function mode(g: boolean) {
     ? arrow + "ドラッグして重力の向きを変更"
     : icon(
         "M9 13V5a1.6 1.6 0 0 1 3.2 0v6-2a1.5 1.5 0 0 1 3 0v2a1.5 1.5 0 0 1 3 0v1a1.5 1.5 0 0 1 3 0v3q0 6-6 6h-2q-3 0-5-3l-4-5q0-3 3-1l2 2",
-      ) + "ドラッグして風を送る";
+      ) + "長押しで送風・ドラッグで傾ける";
 }
 mode(false);
 el("wind").onclick = () => mode(false);
 el("gravity").onclick = () => mode(true);
 const panel = document.querySelector("section")!;
-el("settings").onclick = () => (panel.hidden = !panel.hidden);
+el("settings").onclick = () => {
+  panel.hidden = !panel.hidden;
+  settings.draw();
+};
 el("close").onclick = () => (panel.hidden = true);
 function toggle() {
   state.paused = !state.paused;
@@ -52,42 +56,9 @@ el("full").onclick = () =>
 if (!document.fullscreenEnabled) el("full").style.display = "none";
 document.onfullscreenchange = () =>
   (el("full").title = document.fullscreenElement ? "全画面を終了" : "全画面");
-const inputs = document.querySelectorAll("input");
-inputs.forEach((item, i) => {
-  const change = () => {
-    const key = (
-      [
-        "wavelength",
-        "power",
-        "variation",
-        "dust",
-        "bubbles",
-        "humidity",
-        "exposure",
-        "turbidity",
-      ] as const
-    )[i];
-    state[key] =
-      +item.value /
-      (key === "wavelength" ||
-      key === "humidity" ||
-      key === "exposure" ||
-      key === "turbidity"
-        ? 1
-        : 100);
-    item.previousElementSibling!.textContent =
-      item.value +
-      (i === 0
-        ? " nm"
-        : key === "exposure"
-          ? " EV"
-          : key === "turbidity"
-            ? " m⁻¹"
-            : " %");
-    dirty = true;
-  };
-  item.oninput = change;
-  change();
+const settings = initSettings(() => (dirty = true));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") panel.hidden = true;
 });
 function orient() {
   el("gravity").querySelector("svg")!.style.transform =
@@ -95,10 +66,7 @@ function orient() {
   dirty = true;
 }
 el("restart").onclick = () => {
-  inputs.forEach((item) => {
-    item.value = item.defaultValue;
-    item.dispatchEvent(new Event("input"));
-  });
+  settings.reset();
   if (state.paused) toggle();
   reset();
   mode(false);
@@ -110,40 +78,71 @@ let x = 0,
   y = 0;
 const pointer = el("pointer");
 function attach() {
+  let active: number | null = null,
+    isGravity = false;
+  function end() {
+    active = null;
+    releaseWind();
+    pointer.style.display = "none";
+  }
   canvas.onpointerdown = (e) => {
+    if (active !== null || e.button !== 0) return;
+    active = e.pointerId;
+    isGravity = gravity;
     panel.hidden = true;
     canvas.setPointerCapture(e.pointerId);
     x = e.clientX;
     y = e.clientY;
     pointer.style.display = "grid";
-    pointer.innerHTML = gravity ? arrow : "";
+    pointer.innerHTML = gravity
+      ? arrow
+      : el("wind").querySelector("svg")!.outerHTML + "<i hidden></i>";
+    pointer.classList.toggle("wind", !gravity);
+    if (!gravity)
+      beginWind(x / innerWidth, y / innerHeight, innerWidth, innerHeight);
     if (state.paused) toggle();
     canvas.onpointermove!(e);
   };
   canvas.onpointermove = (e) => {
-    if (!canvas.hasPointerCapture(e.pointerId)) return;
+    if (active !== e.pointerId) return;
     const u = e.clientX - x,
       v = e.clientY - y;
-    if (gravity) {
+    if (isGravity) {
       if (Math.hypot(u, v) > 4) state.angle = Math.atan2(-u, v);
       orient();
       pointer.querySelector("svg")!.style.transform =
         "rotate(" + state.angle + "rad)";
     } else {
-      pointer.style.rotate = "";
-      blow(
-        e.clientX / innerWidth,
-        e.clientY / innerHeight,
-        u / innerWidth,
-        v / innerHeight,
+      const tilt = aimWind(
+        u,
+        v,
+        Math.min(130, Math.min(innerWidth, innerHeight) * 0.26),
       );
-      x = e.clientX;
-      y = e.clientY;
+      const distance = Math.hypot(u, v);
+      const rotation = distance > 6 ? Math.atan2(v, u) : 0;
+      const vector = pointer.querySelector("i")!;
+      vector.hidden = distance < 32;
+      vector.style.width =
+        Math.min(distance, 130, Math.min(innerWidth, innerHeight) * 0.26) +
+        "px";
+      vector.style.transform = "rotate(" + rotation + "rad)";
+      pointer.querySelector("svg")!.style.transform =
+        "rotate(" +
+        rotation +
+        "rad) scaleX(" +
+        (0.8 + 0.45 * Math.sin(tilt)) +
+        ")";
     }
     pointer.style.left = x + "px";
     pointer.style.top = y + "px";
   };
-  canvas.onlostpointercapture = () => (pointer.style.display = "none");
+  canvas.onlostpointercapture =
+    canvas.onpointercancel =
+    canvas.onpointerup =
+      (e) => {
+        if (e.pointerId === active) end();
+      };
+  window.onblur = end;
 }
 attach();
 function resize() {

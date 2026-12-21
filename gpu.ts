@@ -1,7 +1,8 @@
 import code from "./optics.wgsl?raw";
 import {
   opticalDepth,
-  cameraGain,
+  state,
+  beamSlope,
   lengthUM,
   spotRadius,
   color,
@@ -53,7 +54,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
     adj = storage(49152 * 8 * 8);
   const uniform = (span = 0, axis = 0) => {
     const b = device.createBuffer({
-      size: 48,
+      size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(b, 24, new Int32Array([span, axis]));
@@ -84,7 +85,11 @@ export async function gpu(canvas: HTMLCanvasElement) {
       compute: { module, entryPoint },
     });
     return (l: number, axis: number, x = 1, y = 128 / l, z = 2 * l + 1) => {
-      const bind = group(pipeline, indices, uniform(l, axis));
+      const bind = group(
+        pipeline,
+        indices,
+        entryPoint === "trace" ? settings : uniform(l, axis),
+      );
       passes.push((p) => {
         p.setPipeline(pipeline);
         p.setBindGroup(0, bind);
@@ -92,7 +97,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       });
     };
   }
-  kernel("trace", [1, 2])(1, 0, 64, 1, 1);
+  kernel("trace", [0, 1, 2])(1, 0, 64, 1, 1);
   const up = kernel("up", [0, 1, 2, 3]),
     down = kernel("down", [0, 3, 7]),
     collect = kernel("collect", [0, 4, 7]);
@@ -158,7 +163,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       0,
       new Float32Array([
         ...color(),
-        cameraGain(),
+        state.power,
         w,
         h,
         0,
@@ -167,6 +172,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
         lengthUM ** 2 / (w * h),
         spotRadius(w, h),
         Number(hdr),
+        beamSlope(),
       ]),
     );
     device.queue.writeBuffer(film, 0, data);

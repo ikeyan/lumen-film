@@ -32,6 +32,16 @@ try {
         type,
         touchPoints: x ? [{ x, y }] : [],
       });
+      if (type === "touchMove") {
+        assert.equal(
+          await page.locator("#pointer").evaluate((p) => p.style.left),
+          "90px",
+        );
+        assert.equal(
+          await page.locator("#pointer").evaluate((p) => p.style.top),
+          "330px",
+        );
+      }
     }
   }
   await swipe();
@@ -44,8 +54,31 @@ try {
   );
   await page.locator("#nm").fill("515");
   assert.equal(await page.locator("output").first().textContent(), "515 nm");
-  await page.tap("#settings");
   await page.tap("#pause");
+  await page.tap("#settings");
+  const tab = async (name) => page.tap('[data-tab="' + name + '"]');
+  const diagram = () => page.innerHTML("#diagram");
+  assert.equal(await page.inputValue("#laserNm"), "515");
+  assert.equal(await page.locator("#exposure").count(), 0);
+  await page.locator("#laserNm").fill("525");
+  assert.equal(await page.inputValue("#nm"), "525");
+  const laser = await diagram();
+  await page.locator("#beamAngle").fill("15");
+  assert.notEqual(await diagram(), laser);
+  await tab("film");
+  for (const id of ["refraction", "drainage"]) {
+    const before = await diagram();
+    await page.locator("#" + id).fill("1");
+    assert.notEqual(await diagram(), before);
+  }
+  const fixed = await diagram();
+  await tab("laser");
+  await page.locator("#power").fill("50");
+  await tab("film");
+  assert.equal(await diagram(), fixed);
+  await tab("laser");
+  await page.locator("#power").fill("100");
+  await tab("film");
   assert.equal(await page.locator("canvas").count(), 1);
   assert.equal(await page.textContent("#live"), "PAUSED");
   const snapshot = async () =>
@@ -69,13 +102,17 @@ try {
   assert.ok(black !== empty);
   await page.locator("#bubbles").fill("100");
   assert.ok((await snapshot()) !== black);
+  await tab("laser");
   await page.locator("#power").fill("0");
   assert.ok((await snapshot()) === black);
+  await page.locator("#power").fill("100");
+  await tab("film");
   await page.locator("#turbidity").fill("2");
-  await page.locator("#power").fill("50");
-  await page.locator("#exposure").fill("1");
   assert.ok((await snapshot()) === bubbles);
+  await tab("air");
+  const air = await diagram();
   await page.locator("#humidity").fill("30");
+  assert.notEqual(await diagram(), air);
   await page.tap("#close");
   await page.tap("#restart");
   assert.equal(await page.inputValue("#nm"), "532");

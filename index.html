@@ -39,49 +39,15 @@
         /></label>
         <button id="settings" title="シミュレーション設定"></button>
       </nav>
-      <section hidden>
-        <strong>シミュレーション設定</strong
-        ><button id="close" title="閉じる">×</button>
-        <label
-          >レーザー強度<output></output
-          ><input id="power" type="range" min="0" max="200" value="100"
-        /></label>
-        <label
-          >膜厚のゆらぎ<output></output
-          ><input id="variation" type="range" min="0" max="180" value="100"
-        /></label>
-        <label
-          >膜表面のほこり<output></output
-          ><input id="dustLevel" type="range" min="0" max="200" value="0"
-        /></label>
-        <label
-          >膜内のマイクロバブル<output></output
-          ><input id="bubbles" type="range" min="0" max="200" value="100"
-        /></label>
-        <label
-          >相対湿度<output></output
-          ><input id="humidity" type="range" min="0" max="100" value="55"
-        /></label>
-        <label
-          >カメラ露出<output></output
-          ><input
-            id="exposure"
-            type="range"
-            min="-6"
-            max="6"
-            step="0.5"
-            value="0"
-        /></label>
-        <label
-          >液の散乱係数（532 nm）<output></output
-          ><input
-            id="turbidity"
-            type="range"
-            min="0"
-            max="10"
-            step="0.1"
-            value="2"
-        /></label>
+      <section hidden aria-label="シミュレーション設定">
+        <div class="tabs">
+          <button data-tab="laser">レーザー</button>
+          <button data-tab="film">膜</button>
+          <button data-tab="air">空気</button>
+          <button id="close" title="閉じる">×</button>
+        </div>
+        <div id="diagram"></div>
+        <div id="controls"></div>
         <small></small>
       </section>
     </footer>
