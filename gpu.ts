@@ -1,11 +1,39 @@
 import code from "./optics.wgsl?raw";
-import { state, color, N, points, count } from "./film";
+import {
+  opticalDepth,
+  cameraGain,
+  lengthUM,
+  spotRadius,
+  color,
+  N,
+  points,
+  count,
+} from "./film";
 export async function gpu(canvas: HTMLCanvasElement) {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter || adapter.info?.isFallbackAdapter)
     throw Error("Using CPU renderer");
-  const device = await adapter.requestDevice(),
-    format = navigator.gpu.getPreferredCanvasFormat();
+  const device = await adapter.requestDevice();
+  const ctx = canvas.getContext("webgpu")!;
+  let hdr = false;
+  if (matchMedia("(dynamic-range: high)").matches && ctx.getConfiguration) {
+    device.pushErrorScope("validation");
+    try {
+      ctx.configure({
+        device,
+        format: "rgba16float",
+        colorSpace: "display-p3",
+        toneMapping: { mode: "extended" },
+      });
+      hdr = ctx.getConfiguration()?.toneMapping?.mode === "extended";
+    } catch {
+      hdr = false;
+    }
+    if (await device.popErrorScope()) hdr = false;
+  }
+  const format = hdr ? "rgba16float" : navigator.gpu.getPreferredCanvasFormat();
+  if (!hdr) ctx.configure({ device, format });
+  canvas.dataset.output = hdr ? "HDR" : "SDR";
   let lost = false;
   device.lost.then(() => {
     lost = true;
@@ -25,7 +53,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
     adj = storage(49152 * 8 * 8);
   const uniform = (span = 0, axis = 0) => {
     const b = device.createBuffer({
-      size: 32,
+      size: 48,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(b, 24, new Int32Array([span, axis]));
@@ -76,7 +104,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
   const pipeline = device.createRenderPipeline({
     layout: "auto",
     vertex: { module, entryPoint: "vs" },
-    fragment: { module, entryPoint: "fs", targets: [{ format }] },
+    fragment: { module, entryPoint: "fs", targets: [{ format: "r16float" }] },
   });
   const bind = group(pipeline, [0, 5, 6]);
   const spots = device.createRenderPipeline({
@@ -87,7 +115,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       entryPoint: "spotFS",
       targets: [
         {
-          format,
+          format: "r16float",
           blend: {
             color: { srcFactor: "one", dstFactor: "one", operation: "add" },
             alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
@@ -97,15 +125,49 @@ export async function gpu(canvas: HTMLCanvasElement) {
     },
   });
   const spotBind = group(spots, [0, 5, 6, 8]);
+  const present = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "display", targets: [{ format }] },
+  });
+  let sensor: GPUTexture, displayBind: GPUBindGroup;
   const error = await device.popErrorScope();
   if (error) throw Error(error.message);
-  const ctx = canvas.getContext("webgpu")!;
-  ctx.configure({ device, format });
+
   return async (data: Float32Array<ArrayBuffer>) => {
+    const w = canvas.width,
+      h = canvas.height;
+    if (!sensor || sensor.width !== w || sensor.height !== h) {
+      sensor?.destroy();
+      sensor = device.createTexture({
+        size: [w, h],
+        format: "r16float",
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      displayBind = device.createBindGroup({
+        layout: present.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: settings } },
+          { binding: 9, resource: sensor.createView() },
+        ],
+      });
+    }
     device.queue.writeBuffer(
       settings,
       0,
-      new Float32Array([...color(), state.power, canvas.width, canvas.height]),
+      new Float32Array([
+        ...color(),
+        cameraGain(),
+        w,
+        h,
+        0,
+        0,
+        0.75 * opticalDepth(),
+        lengthUM ** 2 / (w * h),
+        spotRadius(w, h),
+        Number(hdr),
+      ]),
     );
     device.queue.writeBuffer(film, 0, data);
     if (count) device.queue.writeBuffer(particles, 0, points, 0, count * 4);
@@ -118,7 +180,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
     const render = e.beginRenderPass({
       colorAttachments: [
         {
-          view: ctx.getCurrentTexture().createView(),
+          view: sensor.createView(),
           loadOp: "clear",
           storeOp: "store",
         },
@@ -131,6 +193,19 @@ export async function gpu(canvas: HTMLCanvasElement) {
     render.setBindGroup(0, spotBind);
     render.draw(6, count);
     render.end();
+    const output = e.beginRenderPass({
+      colorAttachments: [
+        {
+          view: ctx.getCurrentTexture().createView(),
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    output.setPipeline(present);
+    output.setBindGroup(0, displayBind);
+    output.draw(3);
+    output.end();
     device.queue.submit([e.finish()]);
     await device.queue.onSubmittedWorkDone();
     if (lost) throw Error("WebGPU device lost");

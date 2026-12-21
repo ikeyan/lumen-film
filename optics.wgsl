@@ -1,11 +1,11 @@
-struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32}
+struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32}
 @group(0) @binding(0) var<uniform> s:Settings;
 @group(0) @binding(1) var<storage,read> film:array<vec2f>;
 @group(0) @binding(2) var<storage,read_write> rays:array<atomic<u32>>;
 @group(0) @binding(3) var<storage,read_write> tree:array<vec4f>;
 @group(0) @binding(4) var<storage,read_write> glow:array<f32>;
 fn sampleFilm(uv:vec2f)->vec2f{
- let pos=clamp(uv*192.,vec2f(0.),vec2f(190.999));
+ let pos=clamp(uv*191.,vec2f(0.),vec2f(190.999));
  let i=u32(pos.x)+u32(pos.y)*192;
  let f=fract(pos);
  return mix(mix(film[i],film[i+1],f.x),mix(film[i+192],film[i+193],f.x),f.y);
@@ -15,13 +15,13 @@ fn trace(@builtin(global_invocation_id) id:vec3u){
  let t=(f32(id.x)+.5)/2048.-1.;
  var y=.46;
  var v=t*.408;
- var flux=4096.*exp(-2.35*t*t);
+ var flux=524288.*exp(-2.35*t*t);
  for(var x=0;x<1536;x++){
  let m=sampleFilm(vec2f(f32(x)/1536.,y));
  v+=m.x/1536.;
  y+=v/1536.;
  if(y<0.||y>=.999){break;}
- flux*=1.-(.00028+.004*m.y);
+ flux*=exp(-m.y/1536.);
  let p=y*1024.;
  let i=x+i32(p)*1536;
  atomicAdd(&rays[i],u32(flux*(1.-fract(p))));
@@ -48,8 +48,10 @@ fn up(@builtin(global_invocation_id) id:vec3u){
  sum+=f32(atomicLoad(&rays[(p.y*8+j)*1536+p.x*12+i]));
  }}
  let m=sampleFilm((vec2f(p)+.5)/128.).y;
- let e=sum/1572864.*(.05+m);
- tree[k]=vec4f(e,e,exp(-.018-m*.25),0.);return;
+ let trans=exp(-m/128.);
+ // Isotropic plane projection of the internally trapped fraction per radian.
+ let e=sum/(96.*2097152.)*(1.-trans)*sqrt(1.-1./(1.333*1.333))/6.2831853;
+ tree[k]=vec4f(e,e,trans,0.);return;
  }
  let h=l/2;
  var acc=vec3f(0.);
@@ -92,20 +94,7 @@ fn collect(@builtin(global_invocation_id) id:vec3u){
 }
 @group(0) @binding(5) var<storage,read> density:array<u32>;
 @group(0) @binding(6) var<storage,read> halo:array<f32>;
-fn beam(i:i32)->f32{return f32(density[clamp(i,0,1572863)])/16384.;}
-@fragment fn fs(@builtin(position) coord:vec4f)->@location(0) vec4f{
- let uv=coord.xy/s.size;
- let pos=uv*vec2f(1536,1024);
- let i=i32(pos.x)+1536*i32(pos.y);
- let bloom=indirect(uv);
- let grit=fract(52.982*fract(dot(coord.xy,vec2f(.06711,.005837))));
-
- let direct=(beam(i)*.76+.12*(beam(i+1536)+beam(i-1536)))*(.8+uv.x*1.75);
- let light=(direct*.192+.033*bloom)*(.79+.42*grit)*s.power;
- let rgb=s.rgb*light+vec3f(.051*light*light);
- return vec4f(vec3f(.012,.014,.027)+.013*grit+1.-exp(-rgb),1.);
-}
-
+fn beam(i:i32)->f32{return f32(density[clamp(i,0,1572863)])/2097152.;}
 fn indirect(uv:vec2f)->f32{
  let h=clamp(uv*128.-.5,vec2f(0.),vec2f(126.999));
  let k=i32(h.x)+128*i32(h.y);
@@ -119,25 +108,39 @@ struct Spot {
  @location(0) local:vec2f,
  @location(1) energy:f32,
 }
-@vertex fn spotVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Spot{
- let p=particles[instance];
- let pos=min(p.xy*vec2f(1536,1024),vec2f(1534.99,1022.99));
+fn illumination(uv:vec2f)->f32{
+ let pos=min(uv*vec2f(1536,1024),vec2f(1534.99,1022.99));
  let f=fract(pos);
  let i=i32(pos.x)+1536*i32(pos.y);
  let direct=mix(mix(beam(i),beam(i+1),f.x),mix(beam(i+1536),beam(i+1537),f.x),f.y);
- // Weak uncoupled laser spill, with a widening Gaussian footprint.
- let width=.018+.09*p.x;
- let dy=(p.y-.46)/width;
- let spill=.0036/width*exp(-2.*dy*dy);
- let energy=(direct*p.z+(.009*indirect(p.xy)+spill)*p.w)*s.power*16.;
+ return direct+indirect(uv);
+}
+
+// One camera signal: plane fluence times differential scattering strength.
+// The common 1/(4 pi) normalization is absorbed into the exposure reference.
+@fragment fn fs(@builtin(position) coord:vec4f)->@location(0) f32{
+ return illumination(coord.xy/s.size)*s.medium;
+}
+@vertex fn spotVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Spot{
+ let p=particles[instance];
+ let energy=illumination(p.xy)*p.z/s.pixelArea;
  let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),
                            vec2f(1,-1),vec2f(1,1),vec2f(-1,1))[vertex];
- let radius=clamp(s.size.x/1050.,1.,2.2);
+ let radius=s.radius;
  let uv=p.xy+corner*4.*radius/s.size;
  return Spot(vec4f((uv*2.-1.)*vec2f(1,-1),0.,1.),corner*4.,energy);
 }
-@fragment fn spotFS(in:Spot)->@location(0) vec4f{
+@fragment fn spotFS(in:Spot)->@location(0) f32{
  let r=dot(in.local,in.local);
- let e=in.energy*(exp(-1.35*r)+.055*exp(-.23*r));
- return vec4f(1.-exp(-s.rgb*e-vec3f(.051*e*e)),0.);
+ return in.energy*exp(-.5*r)/(6.2831853*s.radius*s.radius);
+}
+
+@group(0) @binding(9) var sensor:texture_2d<f32>;
+@fragment fn display(@builtin(position) pos:vec4f)->@location(0) vec4f{
+ let signal=textureLoad(sensor,vec2i(pos.xy),0).r;
+ let linear=s.rgb*max(0.,signal*s.power-.001);
+ let peak=select(1.,4.,s.hdr>0.);
+ let mapped=peak*(1.-exp(-linear/peak));
+ let encoded=select(12.92*mapped,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
+ return vec4f(encoded,1.);
 }

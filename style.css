@@ -12,8 +12,7 @@ body {
   user-select: none;
   overflow: hidden;
 }
-canvas,
-#source {
+canvas {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -24,12 +23,6 @@ canvas,
   touch-action: none;
   pointer-events: auto;
   cursor: crosshair;
-  mix-blend-mode: screen;
-}
-#source {
-  background:
-    radial-gradient(ellipse 14% 11% at 0% 46%, var(--tint), transparent),
-    linear-gradient(#05060bec, transparent 21%, transparent 72%, #05060bef);
 }
 header,
 footer,

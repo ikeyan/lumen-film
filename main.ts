@@ -1,4 +1,4 @@
-import { state, update, reset, blow, color } from "./film";
+import { state, update, reset, blow } from "./film";
 import { gpu } from "./gpu";
 import { cpu } from "./cpu";
 const el = (id: string) => document.getElementById(id)!;
@@ -63,20 +63,27 @@ inputs.forEach((item, i) => {
         "dust",
         "bubbles",
         "humidity",
+        "exposure",
+        "turbidity",
       ] as const
     )[i];
     state[key] =
-      +item.value / (key === "wavelength" || key === "humidity" ? 1 : 100);
+      +item.value /
+      (key === "wavelength" ||
+      key === "humidity" ||
+      key === "exposure" ||
+      key === "turbidity"
+        ? 1
+        : 100);
     item.previousElementSibling!.textContent =
-      item.value + (i === 0 ? " nm" : " %");
-    document.body.style.setProperty(
-      "--tint",
-      "rgba(" +
-        color()
-          .map((c) => c * 255)
-          .join(",") +
-        ",.48)",
-    );
+      item.value +
+      (i === 0
+        ? " nm"
+        : key === "exposure"
+          ? " EV"
+          : key === "turbidity"
+            ? " m⁻¹"
+            : " %");
     dirty = true;
   };
   item.oninput = change;
@@ -158,7 +165,7 @@ async function start() {
     attach();
     fast = false;
     draw = cpu(canvas);
-    document.querySelector("small")!.textContent = "CPU · 簡易散乱モデル";
+    document.querySelector("small")!.textContent = "CPU · 近似 GI · SDR";
     resize();
   }
   try {
@@ -168,8 +175,8 @@ async function start() {
     fallback(error);
   }
   document.querySelector("small")!.textContent = fast
-    ? "WebGPU · Reciprocal HRC"
-    : "CPU · 簡易散乱モデル";
+    ? `WebGPU · Reciprocal HRC · ${canvas.dataset.output}`
+    : "CPU · 近似 GI · SDR";
   window.onresize = resize;
   resize();
   let last = performance.now();

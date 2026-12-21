@@ -1,11 +1,24 @@
 export const N = 192;
+export const lengthUM = 20000;
+// Effective turbidity of the solution, 2 m^-1 at 532 nm (unmeasured).
+export function opticalDepth() {
+  return state.turbidity * (lengthUM * 1e-6) * (532 / state.wavelength) ** 4;
+}
+export function cameraGain() {
+  return state.power * 2 ** state.exposure;
+}
+export function spotRadius(w: number, h: number) {
+  return Math.max(0.7, Math.sqrt((w * h) / (1536 * 1024)));
+}
 export const state = {
   angle: 0,
-  wavelength: 445,
+  wavelength: 532,
   power: 1,
   variation: 1,
   humidity: 55,
-  dust: 1,
+  dust: 0,
+  exposure: 0,
+  turbidity: 2,
   bubbles: 1,
   paused: false,
 };
@@ -45,7 +58,7 @@ const particles = Array.from({ length: 6000 }, (_, i) => {
     rank: bubble ? (i - 3600) / 1200 : i / 1800,
   };
 });
-// xy = film coordinates, z/w = response to guided and diffuse illumination
+// xy = film coordinates, z = integrated 90° scattering weight in µm², w = padding
 export const points = new Float32Array(particles.length * 4);
 export let count = 0;
 const thickness = new Float32Array(N * N);
@@ -68,6 +81,7 @@ export function reset() {
 const index = new Float32Array(N * N),
   data = new Float32Array(N * N * 2);
 export function update(dt: number) {
+  const background = opticalDepth();
   time += dt;
   // micrometres, effective drainage speed relative to a 20 mm film
   const evaporation = 0.006 * (1 - state.humidity / 100);
@@ -110,7 +124,7 @@ export function update(dt: number) {
             0.48 * ((state.wavelength * 0.001) / h) ** 2,
         ),
       );
-      data[2 * (j * N + i) + 1] = h * 0.01;
+      data[2 * (j * N + i) + 1] = background;
     }
   for (let j = 1; j < N - 1; j++)
     for (let i = 0; i < N; i++) {
@@ -160,10 +174,10 @@ export function update(dt: number) {
     const offset = count++ * 4;
     points[offset] = x / (N - 1);
     points[offset + 1] = y / (N - 1);
-    points[offset + 2] = area * phase * overlap;
-    points[offset + 3] = area * phase;
+    const integrated = (area * overlap * lengthUM) / h;
+    points[offset + 2] = integrated * phase;
     // Keep extinction and in-plane rescattering in the transport grid.
-    const scattering = 0.09 * area * overlap;
+    const scattering = integrated / (lengthUM / (N - 1)) ** 2;
     data[k] += scattering * (1 - u) * (1 - v);
     data[k + 2] += scattering * u * (1 - v);
     data[k + 2 * N] += scattering * (1 - u) * v;
