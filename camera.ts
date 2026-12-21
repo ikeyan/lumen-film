@@ -22,6 +22,11 @@ export function frame(
       ? Math.min(0, Math.max(1 - view.h, 0.5 - 0.445 * view.h))
       : limit(anchorY - v * view.h, 1 - view.h);
 }
+// Tangential direction cosine of the observation ray inside water.
+export function observerY(width: number, height: number) {
+  const cos = (height * view.w) / (width * view.h);
+  return Math.sqrt(Math.max(0, 1 - Math.min(1, cos) ** 2)) / 1.333;
+}
 export function ruler(width: number, mm: number) {
   const pixels = width / (view.w * mm);
   const target = Math.min(110, width * 0.21) / pixels;

@@ -12,7 +12,7 @@ function laser() {
     x = Math.cos(angle),
     y = Math.sin(angle);
   const end = (r: number, sign: number) => r * x + " " + r * y * sign;
-  const b = Math.log2(1 + state.power);
+  const b = Math.log2(1 + state.power / 2.5);
   return `<defs>
  <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#656780"/><stop offset=".22" stop-color="#35364a"/><stop offset=".7" stop-color="#191b28"/><stop offset="1" stop-color="#434459"/></linearGradient>
  <marker id="tip" orient="auto-start-reverse" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3 0 6Z" fill="white"/></marker>

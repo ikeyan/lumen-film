@@ -1,4 +1,4 @@
-struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32, halfAngle:f32, view:vec4f}
+struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32, halfAngle:f32, eyeY:f32, eyeZ:f32, diffuse:f32, view:vec4f, phaseMax:f32}
 @group(0) @binding(0) var<uniform> s:Settings;
 @group(0) @binding(1) var<storage,read> film:array<vec2f>;
 @group(0) @binding(2) var<storage,read_write> rays:array<atomic<u32>>;
@@ -17,6 +17,13 @@ fn geometry(uv:vec2f)->vec4f{
  let f=fract(pos);
  return mix(mix(surface[i],surface[i+1],f.x),mix(surface[i+384],surface[i+385],f.x),f.y);
 }
+override concentration:f32;
+override slopeZ:f32;
+override modeLoss:f32;
+override highFraction:f32;
+fn phase(c:f32)->f32{
+ return 2.*concentration*exp(concentration*(c-1.))/(1.-exp(-2.*concentration));
+}
 @compute @workgroup_size(64)
 fn trace(@builtin(global_invocation_id) id:vec3u){
  let t=(f32(id.x)+.5)/2048.-1.;
@@ -32,8 +39,17 @@ fn trace(@builtin(global_invocation_id) id:vec3u){
  flux*=exp(-(m.y+g.y)/1536.);
  let p=pos*vec2f(1536,1024);
  let i=i32(p.x)+i32(p.y)*1536;
- atomicAdd(&rays[i],u32(flux*(1.-fract(p.y))));
- atomicAdd(&rays[i+1536],u32(flux*fract(p.y)));
+ let high=highFraction*exp(-modeLoss*f32(step)/1536.);
+ let c=dir.y*s.eyeY;
+ let a=c*sqrt(1.-slopeZ*slopeZ);
+ let b=slopeZ*s.eyeZ;
+ let total=flux*(1.-highFraction+high);
+ // Second plane stores the angular integral for the camera only.
+ let signal=flux*((1.-highFraction)*phase(c)+.5*high*(phase(a+b)+phase(a-b)))/s.phaseMax;
+ atomicAdd(&rays[i],u32(total*(1.-fract(p.y))));
+ atomicAdd(&rays[i+1536],u32(total*fract(p.y)));
+ atomicAdd(&rays[i+1572864],u32(signal*(1.-fract(p.y))));
+ atomicAdd(&rays[i+1574400],u32(signal*fract(p.y)));
  pos+=dir/1536.;
  if(distance(pos,vec2f(.5))>=.5||any(pos>=vec2f(1.,.999))){break;}
  }
@@ -106,7 +122,7 @@ fn collect(@builtin(global_invocation_id) id:vec3u){
 }
 @group(0) @binding(5) var<storage,read> density:array<u32>;
 @group(0) @binding(6) var<storage,read> halo:array<f32>;
-fn beam(i:i32)->f32{return f32(density[clamp(i,0,1572863)])/2097152.;}
+fn beam(i:i32)->f32{return f32(density[clamp(i,0,3145727)])/2097152.;}
 fn indirect(uv:vec2f)->f32{
  let h=clamp(uv*128.-.5,vec2f(0.),vec2f(126.999));
  let k=i32(h.x)+128*i32(h.y);
@@ -120,12 +136,12 @@ struct Spot {
  @location(0) local:vec2f,
  @location(1) energy:f32,
 }
-fn illumination(uv:vec2f)->f32{
+fn directAt(uv:vec2f,offset:i32)->f32{
  let pos=min(uv*vec2f(1536,1024),vec2f(1534.99,1022.99));
  let f=fract(pos);
- let i=i32(pos.x)+1536*i32(pos.y);
+ let i=offset+i32(pos.x)+1536*i32(pos.y);
  let direct=mix(mix(beam(i),beam(i+1),f.x),mix(beam(i+1536),beam(i+1537),f.x),f.y);
- return direct+indirect(uv);
+ return direct;
 }
 
 // One camera signal: plane fluence times differential scattering strength.
@@ -135,11 +151,13 @@ fn illumination(uv:vec2f)->f32{
  if(distance(flat,vec2f(.5))>=.5){return 0.;}
  let uv=flat+geometry(flat).zw;
  if(any(uv<vec2f(0.))||any(uv>=vec2f(1.))){return 0.;}
- return illumination(uv)*(s.medium+geometry(uv).y);
+ let ambient=indirect(uv);
+ let signal=s.phaseMax*directAt(uv,1572864)+s.diffuse*ambient;
+ return signal*s.medium+(directAt(uv,0)+ambient)*geometry(uv).y;
 }
 @vertex fn spotVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Spot{
  let p=particles[instance];
- let energy=illumination(p.xy)*p.z/s.pixelArea;
+ let energy=(directAt(p.xy,0)+indirect(p.xy))*p.z/s.pixelArea;
  let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),
                            vec2f(1,-1),vec2f(1,1),vec2f(-1,1))[vertex];
  let radius=s.radius;

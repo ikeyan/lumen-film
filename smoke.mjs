@@ -32,6 +32,13 @@ try {
   assert.equal(top.ratio, 1);
   assert.equal(top.x, 195);
   assert.equal(await page.inputValue("#beamAngle"), "1");
+  for (const id of ["power", "variation"]) {
+    assert.equal(await page.inputValue("#" + id), "100");
+    assert.equal(
+      await page.locator("label:has(#" + id + ") output").textContent(),
+      "100 %",
+    );
+  }
   await page.tap("#pause");
   assert.equal(await page.textContent("#live"), "PAUSED");
   const session = await page.context().newCDPSession(page);

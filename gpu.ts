@@ -1,4 +1,12 @@
-import { view } from "./camera";
+import {
+  observation,
+  directPhase,
+  kappa,
+  highZ,
+  loss,
+  fraction,
+} from "./scattering";
+import { observerY, view } from "./camera";
 import code from "./optics.wgsl?raw";
 import {
   opticalDepth,
@@ -51,13 +59,13 @@ export async function gpu(canvas: HTMLCanvasElement) {
   const particles = storage(points.byteLength),
     surface = storage(shape.byteLength);
   const film = storage(N * N * 8),
-    rays = storage(1536 * 1024 * 4),
+    rays = storage(1536 * 1024 * 8),
     tree = storage(49152 * 8 * 16),
     glow = storage(128 * 128 * 4),
     adj = storage(49152 * 8 * 8);
   const uniform = (span = 0, axis = 0) => {
     const b = device.createBuffer({
-      size: 80,
+      size: 96,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(b, 24, new Int32Array([span, axis]));
@@ -94,7 +102,19 @@ export async function gpu(canvas: HTMLCanvasElement) {
   function kernel(entryPoint: string, indices: number[]) {
     const pipeline = device.createComputePipeline({
       layout: "auto",
-      compute: { module, entryPoint },
+      compute: {
+        module,
+        entryPoint,
+        constants:
+          entryPoint === "trace"
+            ? {
+                concentration: kappa,
+                slopeZ: highZ,
+                modeLoss: loss,
+                highFraction: fraction,
+              }
+            : {},
+      },
     });
     return (l: number, axis: number, x = 1, y = 128 / l, z = 2 * l + 1) => {
       const bind = group(
@@ -170,6 +190,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
         ],
       });
     }
+    const eye = observation(observerY(innerWidth, innerHeight));
     device.queue.writeBuffer(
       settings,
       0,
@@ -180,18 +201,19 @@ export async function gpu(canvas: HTMLCanvasElement) {
         h,
         0,
         0,
-        0.75 * opticalDepth(),
+        opticalDepth(),
         (lengthUM ** 2 * view.w * view.h) / (w * h),
         spotRadius(w / view.w, h / view.h),
         Number(hdr),
         halfAngle(),
-        0,
-        0,
-        0,
+        eye.y,
+        eye.z,
+        eye.diffuse,
         view.x,
         view.y,
         view.w,
         view.h,
+        directPhase(eye, 1, fraction),
       ]),
     );
     device.queue.writeBuffer(film, 0, data);

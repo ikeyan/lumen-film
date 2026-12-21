@@ -1,4 +1,5 @@
-import { view } from "./camera";
+import { directPhase, observation, survival } from "./scattering";
+import { observerY, view } from "./camera";
 import {
   state,
   N,
@@ -21,11 +22,17 @@ export function cpu(canvas: HTMLCanvasElement) {
   screen.height = h;
   const out = screen.getContext("2d")!;
   const frame = out.createImageData(w, h),
-    light = new Float32Array(w * h);
+    light = new Float32Array(w * h),
+    observed = new Float32Array(w * h);
   let previousWavelength = 0;
   const lut = new Uint32Array(65536);
   return (data: Float32Array) => {
     light.fill(0);
+    observed.fill(0);
+    const eye = observation(observerY(innerWidth, innerHeight));
+    const modes = Float32Array.from({ length: Math.ceil(w * 1.5) }, (_, i) =>
+      survival(i / w),
+    );
     const rays = 2400,
       angle = halfAngle();
     for (let r = 0; r < rays; r++) {
@@ -53,14 +60,25 @@ export function cpu(canvas: HTMLCanvasElement) {
         vx *= norm;
         vy *= norm;
         flux *= Math.exp((-m * 3) / w);
+        const high = modes[step];
+        const signal = flux * directPhase(eye, vy, high);
+        const total = flux * (1 - eye.fraction + high);
         for (let sub = 0; sub < 3; sub++) {
           const i = (x | 0) + (y | 0) * w,
             fx = x - (x | 0),
             fy = y - (y | 0);
-          light[i] += flux * (1 - fx) * (1 - fy);
-          light[i + 1] += flux * fx * (1 - fy);
-          light[i + w] += flux * (1 - fx) * fy;
-          light[i + w + 1] += flux * fx * fy;
+          const a = (1 - fx) * (1 - fy),
+            b = fx * (1 - fy),
+            c = (1 - fx) * fy,
+            d = fx * fy;
+          light[i] += total * a;
+          light[i + 1] += total * b;
+          light[i + w] += total * c;
+          light[i + w + 1] += total * d;
+          observed[i] += signal * a;
+          observed[i + 1] += signal * b;
+          observed[i + w] += signal * c;
+          observed[i + w + 1] += signal * d;
           x += vx;
           y += vy;
           if (
@@ -72,8 +90,8 @@ export function cpu(canvas: HTMLCanvasElement) {
         }
       }
     }
-    bounce(data, light, w, h);
-    scatter(light, w, h);
+    bounce(data, light, w, h, observed, eye.diffuse);
+    scatter(light, w, h, observed);
     const signalImage = project(light, w);
     if (previousWavelength !== state.wavelength) {
       previousWavelength = state.wavelength;
@@ -155,7 +173,14 @@ const source = new Float32Array(M * M),
   tau = new Float32Array(M * M),
   incoming = new Float32Array(M * M),
   path = new Float32Array(M * M);
-function bounce(data: Float32Array, light: Float32Array, w: number, h: number) {
+function bounce(
+  data: Float32Array,
+  light: Float32Array,
+  w: number,
+  h: number,
+  observed: Float32Array,
+  diffuse: number,
+) {
   source.fill(0);
   incoming.fill(0);
   for (let y = 0; y < h; y++) {
@@ -206,16 +231,23 @@ function bounce(data: Float32Array, light: Float32Array, w: number, h: number) {
       const a = Math.max(0, Math.min(M - 1.001, ((x + 0.5) * M) / w - 0.5)),
         k = j + Math.floor(a),
         u = a - (a | 0);
-      light[y * w + x] +=
+      const indirect =
         (incoming[k] * (1 - u) + incoming[k + 1] * u) * (1 - v) +
         (incoming[k + M] * (1 - u) + incoming[k + M + 1] * u) * v;
+      light[y * w + x] += indirect;
+      observed[y * w + x] += indirect * diffuse;
     }
   }
 }
 
 // Gather before splatting so a bright point never illuminates later points.
 const energy = new Float32Array(points.length / 4);
-function scatter(light: Float32Array, w: number, h: number) {
+function scatter(
+  light: Float32Array,
+  w: number,
+  h: number,
+  observed: Float32Array,
+) {
   const radius = spotRadius(w, h);
   const pixelArea = lengthUM ** 2 / (w * h);
   const reach = Math.ceil(4 * radius);
@@ -236,23 +268,24 @@ function scatter(light: Float32Array, w: number, h: number) {
     energy[n] =
       (local * points[p + 2]) / (pixelArea * 2 * Math.PI * radius ** 2);
   }
-  const medium = 0.75 * opticalDepth();
+  const medium = opticalDepth();
   if (!deformed) {
-    for (let i = 0; i < light.length; i++) light[i] *= medium;
+    for (let i = 0; i < light.length; i++) light[i] = observed[i] * medium;
   } else
     for (let j = 0; j < h; j++)
       for (let i = 0; i < w; i++) {
         const a = (i * (N - 1)) / w,
           b = (j * (N - 1)) / h;
-        light[j * w + i] *=
-          medium +
-          sample(
-            shape,
-            4 * ((a | 0) + (b | 0) * N) + 1,
-            4,
-            a - (a | 0),
-            b - (b | 0),
-          );
+        light[j * w + i] =
+          observed[j * w + i] * medium +
+          light[j * w + i] *
+            sample(
+              shape,
+              4 * ((a | 0) + (b | 0) * N) + 1,
+              4,
+              a - (a | 0),
+              b - (b | 0),
+            );
       }
   for (let n = 0; n < count; n++) {
     if (energy[n] <= 0) continue;

@@ -112,6 +112,6 @@ export function projectCup(now: number) {
     ")";
   rim.setAttribute(
     "opacity",
-    String(Math.min(1, Math.sqrt(state.power / 0.18))),
+    String(Math.min(1, Math.sqrt(state.power / 2.5))),
   );
 }

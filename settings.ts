@@ -6,11 +6,11 @@ type Control = [Key, string, string, number, number, number, number, string];
 const tabs: Record<Tab, Control[]> = {
   laser: [
     ["wavelength", "laserNm", "波長", 400, 700, 1, 532, "nm"],
-    ["power", "power", "レーザーの明るさ", 0, 200, 1, 18, "%"],
+    ["power", "power", "レーザーの明るさ", 0, 200, 1, 100, "%"],
     ["beamAngle", "beamAngle", "ビーム角", 0, 180, 0.1, 1, "°"],
   ],
   film: [
-    ["variation", "variation", "膜厚のゆらぎ", 0, 180, 1, 100, "%"],
+    ["variation", "variation", "膜厚のゆらぎ", 0, 300, 1, 100, "%"],
     ["turbidity", "turbidity", "散乱係数（532 nm）", 0, 10, 0.1, 2, "m⁻¹"],
     ["bubbles", "bubbles", "マイクロバブル", 0, 200, 1, 100, "%"],
     ["dust", "dustLevel", "ほこり", 0, 200, 1, 0, "%"],
@@ -47,12 +47,13 @@ export function initSettings(dirty: () => void) {
       const input = label.querySelector("input")!;
       const change = () => {
         const raw = input.valueAsNumber;
-        // Preserve the former 200% × +6 EV maximum in one control.
+        // Keep the old upper limits when changing the reference levels.
         const v =
           key === "power" && raw > 100
-            ? 100 * 2 ** (((raw - 100) * 7) / 100)
+            ? 100 * 51.2 ** ((raw - 100) / 100)
             : raw;
-        state[key] = unit === "%" && key !== "humidity" ? v / 100 : v;
+        const scale = key === "power" ? 2.5 : key === "variation" ? 0.6 : 1;
+        state[key] = unit === "%" && key !== "humidity" ? scale * (v / 100) : v;
         const text =
           (key === "power" ? Math.round(v) : v) +
           (unit === "°" ? "" : " ") +

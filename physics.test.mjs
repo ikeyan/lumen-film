@@ -179,3 +179,35 @@ releaseWind();
 for (let i = 0; i < 8; i++) update(0.08);
 assert.ok(heightField.every((z) => z === 0));
 console.log("Pinned disk, volume constraint and pressure fluctuations passed");
+
+import {
+  observation,
+  phase,
+  directPhase,
+  survival,
+  fraction,
+} from "./scattering.ts";
+const overhead = observation(0),
+  oblique = observation(Math.sin(0.91) / 1.333);
+assert.equal(state.power, 2.5);
+assert.equal(state.variation, 0.6);
+assert.ok(phase(1) > phase(0.5) && phase(0.5) > phase(0));
+let integral = 0;
+for (let i = 0; i < 10000; i++)
+  integral += phase((2 * i + 1) / 10000 - 1) / 10000;
+assert.ok(Math.abs(integral - 1) < 1e-6);
+assert.equal(survival(0), fraction);
+assert.equal(
+  directPhase(overhead, 1, fraction),
+  directPhase(overhead, -1, fraction),
+);
+assert.ok(
+  directPhase(oblique, 1, fraction) > directPhase(oblique, -1, fraction),
+);
+for (const eye of [overhead, oblique]) {
+  const ratio = (d) =>
+    directPhase(eye, 0.36, survival(d)) / (1 - fraction + survival(d));
+  assert.ok(ratio(0.1) > 10 * ratio(0.8));
+  assert.ok(1 - fraction + survival(0.8) > 0.15);
+}
+console.log("Normalized phase, viewing angle and guided loss passed");
