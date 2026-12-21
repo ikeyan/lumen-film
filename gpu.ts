@@ -1,12 +1,14 @@
+import { view } from "./camera";
 import code from "./optics.wgsl?raw";
 import {
   opticalDepth,
   state,
-  beamSlope,
+  halfAngle,
   lengthUM,
   spotRadius,
   color,
   N,
+  shape,
   points,
   count,
 } from "./film";
@@ -46,7 +48,8 @@ export async function gpu(canvas: HTMLCanvasElement) {
       size,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-  const particles = storage(points.byteLength);
+  const particles = storage(points.byteLength),
+    surface = storage(shape.byteLength);
   const film = storage(N * N * 8),
     rays = storage(1536 * 1024 * 4),
     tree = storage(49152 * 8 * 16),
@@ -54,7 +57,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
     adj = storage(49152 * 8 * 8);
   const uniform = (span = 0, axis = 0) => {
     const b = device.createBuffer({
-      size: 64,
+      size: 80,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(b, 24, new Int32Array([span, axis]));
@@ -71,9 +74,18 @@ export async function gpu(canvas: HTMLCanvasElement) {
       entries: indices.map((binding) => ({
         binding,
         resource: {
-          buffer: [u, film, rays, tree, glow, rays, glow, adj, particles][
-            binding
-          ],
+          buffer: [
+            u,
+            film,
+            rays,
+            tree,
+            glow,
+            rays,
+            glow,
+            adj,
+            particles,
+            surface,
+          ][binding],
         },
       })),
     });
@@ -97,8 +109,8 @@ export async function gpu(canvas: HTMLCanvasElement) {
       });
     };
   }
-  kernel("trace", [0, 1, 2])(1, 0, 64, 1, 1);
-  const up = kernel("up", [0, 1, 2, 3]),
+  kernel("trace", [0, 1, 2, 9])(1, 0, 64, 1, 1);
+  const up = kernel("up", [0, 1, 2, 3, 9]),
     down = kernel("down", [0, 3, 7]),
     collect = kernel("collect", [0, 4, 7]);
   for (let axis = 0; axis < 2; axis++) {
@@ -111,7 +123,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
     vertex: { module, entryPoint: "vs" },
     fragment: { module, entryPoint: "fs", targets: [{ format: "r16float" }] },
   });
-  const bind = group(pipeline, [0, 5, 6]);
+  const bind = group(pipeline, [0, 5, 6, 9]);
   const spots = device.createRenderPipeline({
     layout: "auto",
     vertex: { module, entryPoint: "spotVS" },
@@ -129,7 +141,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
       ],
     },
   });
-  const spotBind = group(spots, [0, 5, 6, 8]);
+  const spotBind = group(spots, [0, 5, 6, 8, 9]);
   const present = device.createRenderPipeline({
     layout: "auto",
     vertex: { module, entryPoint: "vs" },
@@ -154,7 +166,7 @@ export async function gpu(canvas: HTMLCanvasElement) {
         layout: present.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: settings } },
-          { binding: 9, resource: sensor.createView() },
+          { binding: 10, resource: sensor.createView() },
         ],
       });
     }
@@ -169,13 +181,21 @@ export async function gpu(canvas: HTMLCanvasElement) {
         0,
         0,
         0.75 * opticalDepth(),
-        lengthUM ** 2 / (w * h),
-        spotRadius(w, h),
+        (lengthUM ** 2 * view.w * view.h) / (w * h),
+        spotRadius(w / view.w, h / view.h),
         Number(hdr),
-        beamSlope(),
+        halfAngle(),
+        0,
+        0,
+        0,
+        view.x,
+        view.y,
+        view.w,
+        view.h,
       ]),
     );
     device.queue.writeBuffer(film, 0, data);
+    device.queue.writeBuffer(surface, 0, shape);
     if (count) device.queue.writeBuffer(particles, 0, points, 0, count * 4);
     const e = device.createCommandEncoder();
     e.clearBuffer(rays);

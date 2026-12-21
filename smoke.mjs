@@ -44,6 +44,30 @@ try {
       }
     }
   }
+  const beforeZoom = await page.textContent("#scale");
+  for (const [type, d] of [
+    ["touchStart", 25],
+    ["touchMove", 135],
+    ["touchEnd", 0],
+  ]) {
+    await session.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: d
+        ? [
+            { x: 195 - d, y: 355, id: 1 },
+            { x: 195 + d, y: 355, id: 2 },
+          ]
+        : [],
+    });
+  }
+  assert.notEqual(await page.textContent("#scale"), beforeZoom);
+  assert.equal(await page.textContent("#live"), "PAUSED");
+  await page.mouse.move(160, 355);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForFunction(
+    (v) => document.querySelector("#scale").textContent === v,
+    beforeZoom,
+  );
   await swipe();
   assert.equal(await page.textContent("#live"), "LIVE");
   await page.tap("#gravity");
@@ -57,20 +81,21 @@ try {
   await page.tap("#pause");
   await page.tap("#settings");
   const tab = async (name) => page.tap('[data-tab="' + name + '"]');
+  assert.equal(
+    await page.locator(".reference").getAttribute("href"),
+    "https://www.youtube.com/watch?v=6aZ45RNHa6U",
+  );
   const diagram = () => page.innerHTML("#diagram");
   assert.equal(await page.inputValue("#laserNm"), "515");
   assert.equal(await page.locator("#exposure").count(), 0);
   await page.locator("#laserNm").fill("525");
   assert.equal(await page.inputValue("#nm"), "525");
   const laser = await diagram();
-  await page.locator("#beamAngle").fill("15");
+  await page.locator("#beamAngle").fill("180");
   assert.notEqual(await diagram(), laser);
   await tab("film");
-  for (const id of ["refraction", "drainage"]) {
-    const before = await diagram();
-    await page.locator("#" + id).fill("1");
-    assert.notEqual(await diagram(), before);
-  }
+  assert.equal(await page.locator("#refraction,#drainage").count(), 0);
+  assert.equal(await page.locator("#diagram .inactive").count(), 1);
   const fixed = await diagram();
   await tab("laser");
   await page.locator("#power").fill("50");
@@ -92,6 +117,7 @@ try {
   const bubbles = await snapshot();
   await page.locator("#bubbles").fill("0");
   const empty = await snapshot();
+  assert.equal(await page.locator("#diagram .inactive").count(), 2);
   await page.locator("#dustLevel").fill("100");
   const dust = await snapshot();
   assert.equal(new Set([empty, bubbles, dust]).size, 3);

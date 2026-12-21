@@ -494,3 +494,63 @@ section small {
     display: block;
   }
 }
+#scale {
+  position: fixed;
+  right: 3.2vw;
+  bottom: 4vh;
+  padding-bottom: 6px;
+  border: solid #d9dced;
+  border-width: 0 0 2px;
+  color: #e5e7f6;
+  font: 12px monospace;
+  white-space: nowrap;
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 1px 3px black;
+}
+#scale:before,
+#scale:after {
+  position: absolute;
+  bottom: 0;
+  content: "";
+  height: 6px;
+  width: 2px;
+  background: #d9dced;
+}
+#scale:before {
+  left: 0;
+}
+#scale:after {
+  right: 0;
+}
+@media (max-width: 880px) {
+  #scale {
+    right: 5vw;
+    bottom: calc(max(22px, env(safe-area-inset-bottom)) + 122px);
+  }
+}
+#diagram .inactive {
+  fill: #717282;
+}
+.reference {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  color: #c5c5de;
+  font-size: 11px;
+  line-height: 1.5;
+  margin-top: 8px;
+  text-align: center;
+}
+.reference:hover {
+  color: white;
+  text-decoration: underline;
+}
+.reference svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}

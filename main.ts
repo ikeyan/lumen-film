@@ -1,3 +1,5 @@
+import { frame, view, ruler } from "./camera";
+import { lengthUM } from "./film";
 import { initSettings } from "./settings";
 import { state, update, reset, beginWind, aimWind, releaseWind } from "./film";
 import { gpu } from "./gpu";
@@ -69,83 +71,195 @@ el("restart").onclick = () => {
   settings.reset();
   if (state.paused) toggle();
   reset();
+  home();
   mode(false);
   state.angle = 0;
   orient();
   panel.hidden = true;
 };
-let x = 0,
-  y = 0;
 const pointer = el("pointer");
+function showScale() {
+  const bar = ruler(innerWidth, lengthUM / 1000);
+  const label = el("scale");
+  label.style.width = bar.length + "px";
+  label.textContent = bar.label;
+  dirty = true;
+}
+function home() {
+  frame(
+    innerWidth,
+    innerHeight,
+    1,
+    innerWidth >= innerHeight ? 0.5 : 0.56,
+    0.46,
+    0.5,
+    0.46,
+  );
+  showScale();
+}
 function attach() {
-  let active: number | null = null,
-    isGravity = false;
-  function end() {
-    active = null;
-    releaseWind();
+  const contacts = new Map<number, PointerEvent>();
+  let start: PointerEvent | undefined,
+    isGravity = false,
+    engaged = false,
+    timer = 0;
+  let pinch: { dist: number; zoom: number; x: number; y: number } | undefined;
+  function stop() {
+    clearTimeout(timer);
+    if (engaged) releaseWind();
+    engaged = false;
     pointer.style.display = "none";
   }
-  canvas.onpointerdown = (e) => {
-    if (active !== null || e.button !== 0) return;
-    active = e.pointerId;
-    isGravity = gravity;
-    panel.hidden = true;
-    canvas.setPointerCapture(e.pointerId);
-    x = e.clientX;
-    y = e.clientY;
-    pointer.style.display = "grid";
-    pointer.innerHTML = gravity
-      ? arrow
-      : el("wind").querySelector("svg")!.outerHTML + "<i hidden></i>";
-    pointer.classList.toggle("wind", !gravity);
-    if (!gravity)
-      beginWind(x / innerWidth, y / innerHeight, innerWidth, innerHeight);
-    if (state.paused) toggle();
-    canvas.onpointermove!(e);
-  };
-  canvas.onpointermove = (e) => {
-    if (active !== e.pointerId) return;
-    const u = e.clientX - x,
-      v = e.clientY - y;
+  function pair() {
+    const [a, b] = contacts.values();
+    return {
+      u: (a.clientX + b.clientX) / (2 * innerWidth),
+      v: (a.clientY + b.clientY) / (2 * innerHeight),
+      dist: Math.max(
+        1,
+        Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      ),
+    };
+  }
+  function point(e: PointerEvent) {
+    if (!start || !engaged) return;
+    const u = e.clientX - start.clientX,
+      v = e.clientY - start.clientY;
+    const symbol = pointer.querySelector("svg")!;
     if (isGravity) {
       if (Math.hypot(u, v) > 4) state.angle = Math.atan2(-u, v);
       orient();
-      pointer.querySelector("svg")!.style.transform =
-        "rotate(" + state.angle + "rad)";
+      symbol.style.transform = "rotate(" + state.angle + "rad)";
     } else {
-      const tilt = aimWind(
-        u,
-        v,
-        Math.min(130, Math.min(innerWidth, innerHeight) * 0.26),
-      );
+      const reach = Math.min(130, Math.min(innerWidth, innerHeight) * 0.26);
+      const tilt = aimWind(u, v, reach);
       const distance = Math.hypot(u, v);
       const rotation = distance > 6 ? Math.atan2(v, u) : 0;
       const vector = pointer.querySelector("i")!;
       vector.hidden = distance < 32;
-      vector.style.width =
-        Math.min(distance, 130, Math.min(innerWidth, innerHeight) * 0.26) +
-        "px";
+      vector.style.width = Math.min(distance, reach) + "px";
       vector.style.transform = "rotate(" + rotation + "rad)";
-      pointer.querySelector("svg")!.style.transform =
+      symbol.style.transform =
         "rotate(" +
         rotation +
         "rad) scaleX(" +
         (0.8 + 0.45 * Math.sin(tilt)) +
         ")";
     }
+  }
+  function engage() {
+    clearTimeout(timer);
+    if (!start || pinch || engaged) return;
+    engaged = true;
+    const x = start.clientX,
+      y = start.clientY;
+    pointer.style.display = "grid";
     pointer.style.left = x + "px";
     pointer.style.top = y + "px";
+    pointer.innerHTML = isGravity
+      ? arrow
+      : el("wind").querySelector("svg")!.outerHTML + "<i hidden></i>";
+    pointer.classList.toggle("wind", !isGravity);
+    if (!isGravity)
+      beginWind(
+        view.x + (x / innerWidth) * view.w,
+        view.y + (y / innerHeight) * view.h,
+        1,
+        1,
+      );
+    if (state.paused) toggle();
+    point(start);
+  }
+  canvas.onpointerdown = (e) => {
+    if (e.button !== 0 || contacts.size >= 2) return;
+    canvas.setPointerCapture(e.pointerId);
+    contacts.set(e.pointerId, e);
+    panel.hidden = true;
+    if (contacts.size === 2) {
+      stop();
+      const { u, v, dist } = pair();
+      pinch = {
+        dist,
+        zoom: view.zoom,
+        x: view.x + u * view.w,
+        y: view.y + v * view.h,
+      };
+    } else {
+      start = e;
+      isGravity = gravity;
+      if (e.pointerType === "touch") timer = window.setTimeout(engage, 110);
+      else engage();
+    }
+  };
+  canvas.onpointermove = (e) => {
+    if (!contacts.has(e.pointerId)) return;
+    contacts.set(e.pointerId, e);
+    if (pinch) {
+      if (contacts.size === 2) {
+        const { u, v, dist } = pair();
+        frame(
+          innerWidth,
+          innerHeight,
+          (pinch.zoom * dist) / pinch.dist,
+          pinch.x,
+          pinch.y,
+          u,
+          v,
+        );
+        showScale();
+      }
+    } else if (start) {
+      if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 6)
+        engage();
+      point(e);
+    }
   };
   canvas.onlostpointercapture =
     canvas.onpointercancel =
     canvas.onpointerup =
       (e) => {
-        if (e.pointerId === active) end();
+        if (!contacts.delete(e.pointerId)) return;
+        stop();
+        if (!contacts.size) {
+          start = undefined;
+          pinch = undefined;
+        }
       };
-  window.onblur = end;
+  window.onblur = () => {
+    stop();
+    contacts.clear();
+    pinch = undefined;
+    start = undefined;
+  };
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    const u = e.clientX / innerWidth,
+      v = e.clientY / innerHeight;
+    frame(
+      innerWidth,
+      innerHeight,
+      view.zoom * Math.exp(-e.deltaY * (e.deltaMode ? 0.04 : 0.002)),
+      view.x + u * view.w,
+      view.y + v * view.h,
+      u,
+      v,
+    );
+    showScale();
+  };
 }
 attach();
+home();
 function resize() {
+  frame(
+    innerWidth,
+    innerHeight,
+    view.zoom,
+    view.x + view.w / 2,
+    view.y + view.h / 2,
+    0.5,
+    0.5,
+  );
+  showScale();
   const scale = Math.min(
     fast ? 2 : 1.5,
     Math.sqrt((fast ? 3000000 : 1100000) / (innerWidth * innerHeight)),

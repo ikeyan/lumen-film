@@ -1,31 +1,40 @@
-struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32, slope:f32}
+struct Settings {rgb:vec3f,power:f32, size:vec2f, span:i32, axis:i32, medium:f32, pixelArea:f32, radius:f32, hdr:f32, halfAngle:f32, view:vec4f}
 @group(0) @binding(0) var<uniform> s:Settings;
 @group(0) @binding(1) var<storage,read> film:array<vec2f>;
 @group(0) @binding(2) var<storage,read_write> rays:array<atomic<u32>>;
 @group(0) @binding(3) var<storage,read_write> tree:array<vec4f>;
 @group(0) @binding(4) var<storage,read_write> glow:array<f32>;
 fn sampleFilm(uv:vec2f)->vec2f{
- let pos=clamp(uv*191.,vec2f(0.),vec2f(190.999));
- let i=u32(pos.x)+u32(pos.y)*192;
+ let pos=clamp(uv*287.,vec2f(0.),vec2f(286.999));
+ let i=u32(pos.x)+u32(pos.y)*288;
  let f=fract(pos);
- return mix(mix(film[i],film[i+1],f.x),mix(film[i+192],film[i+193],f.x),f.y);
+ return mix(mix(film[i],film[i+1],f.x),mix(film[i+288],film[i+289],f.x),f.y);
+}
+@group(0) @binding(9) var<storage,read> surface:array<vec4f>;
+fn geometry(uv:vec2f)->vec4f{
+ let pos=clamp(uv*287.,vec2f(0.),vec2f(286.999));
+ let i=u32(pos.x)+u32(pos.y)*288;
+ let f=fract(pos);
+ return mix(mix(surface[i],surface[i+1],f.x),mix(surface[i+288],surface[i+289],f.x),f.y);
 }
 @compute @workgroup_size(64)
 fn trace(@builtin(global_invocation_id) id:vec3u){
  let t=(f32(id.x)+.5)/2048.-1.;
- var y=.46;
- var v=t*s.slope;
+ var pos=vec2f(0.,.46);
+ var dir=vec2f(cos(t*s.halfAngle),sin(t*s.halfAngle));
  var flux=524288.*exp(-2.35*t*t);
- for(var x=0;x<1536;x++){
- let m=sampleFilm(vec2f(f32(x)/1536.,y));
- v+=m.x/1536.;
- y+=v/1536.;
- if(y<0.||y>=.999){break;}
- flux*=exp(-m.y/1536.);
- let p=y*1024.;
- let i=x+i32(p)*1536;
- atomicAdd(&rays[i],u32(flux*(1.-fract(p))));
- atomicAdd(&rays[i+1536],u32(flux*fract(p)));
+ for(var step=0;step<2304;step++){
+ let m=sampleFilm(pos);
+ let g=geometry(pos);
+ let grad=vec2f(g.x,m.x);
+ dir=normalize(dir+(grad-dot(grad,dir)*dir)/1536.);
+ flux*=exp(-(m.y+g.y)/1536.);
+ let p=pos*vec2f(1536,1024);
+ let i=i32(p.x)+i32(p.y)*1536;
+ atomicAdd(&rays[i],u32(flux*(1.-fract(p.y))));
+ atomicAdd(&rays[i+1536],u32(flux*fract(p.y)));
+ pos+=dir/1536.;
+ if(any(pos<vec2f(0.))||any(pos>=vec2f(1.,.999))){break;}
  }
 }
 // One slab per dyadic length, row contiguous. Out-of-domain paths are black.
@@ -48,9 +57,10 @@ fn up(@builtin(global_invocation_id) id:vec3u){
  sum+=f32(atomicLoad(&rays[(p.y*8+j)*1536+p.x*12+i]));
  }}
  let m=sampleFilm((vec2f(p)+.5)/128.).y;
- let trans=exp(-m/128.);
+ let loss=geometry((vec2f(p)+.5)/128.).y;
+ let trans=exp(-(m+loss)/128.);
  // Isotropic plane projection of the internally trapped fraction per radian.
- let e=sum/(96.*2097152.)*(1.-trans)*sqrt(1.-1./(1.333*1.333))/6.2831853;
+ let e=sum/(96.*2097152.)*(1.-trans)*m/max(1e-8,m+loss)*sqrt(1.-1./(1.333*1.333))/6.2831853;
  tree[k]=vec4f(e,e,trans,0.);return;
  }
  let h=l/2;
@@ -119,7 +129,10 @@ fn illumination(uv:vec2f)->f32{
 // One camera signal: plane fluence times differential scattering strength.
 // The common 1/(4 pi) normalization is absorbed into the exposure reference.
 @fragment fn fs(@builtin(position) coord:vec4f)->@location(0) f32{
- return illumination(coord.xy/s.size)*s.medium;
+ let flat=s.view.xy+coord.xy/s.size*s.view.zw;
+ let uv=flat+geometry(flat).zw;
+ if(any(uv<vec2f(0.))||any(uv>=vec2f(1.))){return 0.;}
+ return illumination(uv)*(s.medium+geometry(uv).y);
 }
 @vertex fn spotVS(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Spot{
  let p=particles[instance];
@@ -127,7 +140,8 @@ fn illumination(uv:vec2f)->f32{
  let corner=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),
                            vec2f(1,-1),vec2f(1,1),vec2f(-1,1))[vertex];
  let radius=s.radius;
- let uv=p.xy+corner*4.*radius/s.size;
+ let screen=p.xy-geometry(p.xy).zw;
+ let uv=(p.xy-geometry(screen).zw-s.view.xy)/s.view.zw+corner*4.*radius/s.size;
  return Spot(vec4f((uv*2.-1.)*vec2f(1,-1),0.,1.),corner*4.,energy);
 }
 @fragment fn spotFS(in:Spot)->@location(0) f32{
@@ -135,7 +149,7 @@ fn illumination(uv:vec2f)->f32{
  return in.energy*exp(-.5*r)/(6.2831853*s.radius*s.radius);
 }
 
-@group(0) @binding(9) var sensor:texture_2d<f32>;
+@group(0) @binding(10) var sensor:texture_2d<f32>;
 @fragment fn display(@builtin(position) pos:vec4f)->@location(0) vec4f{
  let signal=textureLoad(sensor,vec2i(pos.xy),0).r;
  let linear=s.rgb*max(0.,signal*s.power-.001);

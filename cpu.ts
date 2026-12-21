@@ -1,62 +1,74 @@
+import { view } from "./camera";
 import {
   state,
   N,
   opticalDepth,
   spotRadius,
   lengthUM,
-  beamSlope,
+  halfAngle,
+  shape,
+  deformed,
   color,
   points,
   count,
 } from "./film";
 export function cpu(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d")!;
-  let frame: ImageData, light: Float32Array;
+  const w = 896,
+    h = w;
+  const screen = document.createElement("canvas");
+  screen.width = w;
+  screen.height = h;
+  const out = screen.getContext("2d")!;
+  const frame = out.createImageData(w, h),
+    light = new Float32Array(w * h);
   let previousWavelength = 0;
   const lut = new Uint32Array(65536);
   return (data: Float32Array) => {
-    const w = canvas.width,
-      h = canvas.height;
-    if (!frame || frame.width !== w || frame.height !== h) {
-      frame = ctx.createImageData(w, h);
-      light = new Float32Array(w * h);
-    }
     light.fill(0);
     const rays = 2400,
-      slope = beamSlope();
+      angle = halfAngle();
     for (let r = 0; r < rays; r++) {
       const t = ((r + 0.5) * 2) / rays - 1;
-      let y = 0.46 * h,
-        v = (slope * t * h) / w,
+      let x = 0,
+        y = 0.46 * h,
+        vx = Math.cos(t * angle),
+        vy = Math.sin(t * angle),
         flux = (h / rays) * Math.exp(-2.35 * t * t);
-      for (let x = 0; x < w; x += 3) {
+      pathLoop: for (let step = 0; step < w * 1.5; step += 3) {
         const a = (x * (N - 1)) / w,
           b = (y * (N - 1)) / h,
-          i = ((a | 0) + (b | 0) * N) * 2,
-          u = a % 1,
-          f = b % 1;
-        const j = i + 2 * N;
+          u = a - (a | 0),
+          v = b - (b | 0);
+        const p = (a | 0) + (b | 0) * N;
+        const gx = sample(shape, 4 * p, 4, u, v),
+          gy = sample(data, p * 2, 2, u, v);
         const m =
-          (data[i + 1] * (1 - u) + data[i + 3] * u) * (1 - f) +
-          (data[j + 1] * (1 - u) + data[j + 3] * u) * f;
-        v +=
-          ((3 * h) / (w * w)) *
-          ((data[i] * (1 - u) + data[i + 2] * u) * (1 - f) +
-            (data[j] * (1 - u) + data[j + 2] * u) * f);
+          sample(data, p * 2 + 1, 2, u, v) + sample(shape, p * 4 + 1, 4, u, v);
+        const dot = vx * gx + vy * gy;
+        vx += ((gx - dot * vx) * 3) / w;
+        vy += ((gy - dot * vy) * 3) / w;
+        const norm = 1 / Math.sqrt(vx * vx + vy * vy);
+        vx *= norm;
+        vy *= norm;
         flux *= Math.exp((-m * 3) / w);
-        const intensity = flux;
-        for (let k = x; k < Math.min(w, x + 3); k++) {
-          y += v;
-          if (y < 0 || y >= h - 1) break;
-          const p = k + (y | 0) * w;
-          light[p] += intensity * (1 - (y % 1));
-          light[p + w] += intensity * (y % 1);
+        for (let sub = 0; sub < 3; sub++) {
+          const i = (x | 0) + (y | 0) * w,
+            fx = x - (x | 0),
+            fy = y - (y | 0);
+          light[i] += flux * (1 - fx) * (1 - fy);
+          light[i + 1] += flux * fx * (1 - fy);
+          light[i + w] += flux * (1 - fx) * fy;
+          light[i + w + 1] += flux * fx * fy;
+          x += vx;
+          y += vy;
+          if (x < 0 || x >= w - 1 || y < 0 || y >= h - 1) break pathLoop;
         }
-        if (y < 0 || y >= h - 1) break;
       }
     }
     bounce(data, light, w, h);
     scatter(light, w, h);
+    const signalImage = project(light, w);
     if (previousWavelength !== state.wavelength) {
       previousWavelength = state.wavelength;
       const rgb = color();
@@ -79,7 +91,7 @@ export function cpu(canvas: HTMLCanvasElement) {
     const pixels = new Uint32Array(frame.data.buffer);
     const gain = state.power;
     for (let i = 0; i < light.length; i++) {
-      const signal = light[i] * gain;
+      const signal = signalImage[i] * gain;
       pixels[i] =
         lut[
           signal <= 0.001
@@ -87,10 +99,34 @@ export function cpu(canvas: HTMLCanvasElement) {
             : Math.min(65535, Math.floor((10 + Math.log2(signal)) * 4096))
         ];
     }
-    ctx.putImageData(frame, 0, 0);
+    out.putImageData(frame, 0, 0);
+    ctx.drawImage(
+      screen,
+      view.x * w,
+      view.y * h,
+      view.w * w,
+      view.h * h,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
   };
 }
 
+function sample(
+  buf: Float32Array,
+  k: number,
+  stride: number,
+  u: number,
+  v: number,
+) {
+  const j = k + stride * N;
+  return (
+    (buf[k] * (1 - u) + buf[k + stride] * u) * (1 - v) +
+    (buf[j] * (1 - u) + buf[j + stride] * u) * v
+  );
+}
 // Low-cost single scattering for CPU: 8 discrete ordinates on a coarse grid.
 const M = 64;
 const source = new Float32Array(M * M),
@@ -107,9 +143,16 @@ function bounce(data: Float32Array, light: Float32Array, w: number, h: number) {
   }
   for (let j = 0; j < M; j++)
     for (let i = 0; i < M; i++) {
-      tau[j * M + i] = data[2 * ((j * 3 + 1) * N + i * 3 + 1) + 1] / M;
+      const cell =
+        Math.floor(((j + 0.5) * N) / M) * N + Math.floor(((i + 0.5) * N) / M);
+      const m = data[cell * 2 + 1],
+        total = m + shape[cell * 4 + 1];
+      tau[j * M + i] = total / M;
       source[j * M + i] *=
-        (((M * M) / (w * h)) * Math.sqrt(1 - 1 / 1.333 ** 2)) / 8;
+        ((m / Math.max(1e-8, total)) *
+          ((M * M) / (w * h)) *
+          Math.sqrt(1 - 1 / 1.333 ** 2)) /
+        8;
     }
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
@@ -132,11 +175,11 @@ function bounce(data: Float32Array, light: Float32Array, w: number, h: number) {
   for (let y = 0; y < h; y++) {
     const b = Math.max(0, Math.min(M - 1.001, ((y + 0.5) * M) / h - 0.5)),
       j = Math.floor(b) * M,
-      v = b % 1;
+      v = b - (b | 0);
     for (let x = 0; x < w; x++) {
       const a = Math.max(0, Math.min(M - 1.001, ((x + 0.5) * M) / w - 0.5)),
         k = j + Math.floor(a),
-        u = a % 1;
+        u = a - (a | 0);
       light[y * w + x] +=
         (incoming[k] * (1 - u) + incoming[k + 1] * u) * (1 - v) +
         (incoming[k + M] * (1 - u) + incoming[k + M + 1] * u) * v;
@@ -155,8 +198,8 @@ function scatter(light: Float32Array, w: number, h: number) {
       x = points[p] * w,
       y = points[p + 1] * h;
     const i = Math.floor(x) + Math.floor(y) * w;
-    const u = x % 1,
-      v = y % 1;
+    const u = x - (x | 0),
+      v = y - (y | 0);
     if (x >= w - 1 || y >= h - 1) {
       energy[n] = 0;
       continue;
@@ -168,7 +211,23 @@ function scatter(light: Float32Array, w: number, h: number) {
       (local * points[p + 2]) / (pixelArea * 2 * Math.PI * radius ** 2);
   }
   const medium = 0.75 * opticalDepth();
-  for (let i = 0; i < light.length; i++) light[i] *= medium;
+  if (!deformed) {
+    for (let i = 0; i < light.length; i++) light[i] *= medium;
+  } else
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++) {
+        const a = (i * (N - 1)) / w,
+          b = (j * (N - 1)) / h;
+        light[j * w + i] *=
+          medium +
+          sample(
+            shape,
+            4 * ((a | 0) + (b | 0) * N) + 1,
+            4,
+            a - (a | 0),
+            b - (b | 0),
+          );
+      }
   for (let n = 0; n < count; n++) {
     if (energy[n] <= 0) continue;
     const x = points[n * 4] * w,
@@ -187,4 +246,26 @@ function scatter(light: Float32Array, w: number, h: number) {
         light[j * w + i] += energy[n] * Math.exp(-0.5 * r);
       }
   }
+}
+
+const warped = new Float32Array(896 ** 2);
+function project(light: Float32Array, w: number) {
+  if (!deformed) return light;
+  for (let j = 0; j < w; j++)
+    for (let i = 0; i < w; i++) {
+      const a = (i * (N - 1)) / w,
+        b = (j * (N - 1)) / w,
+        k = 4 * ((a | 0) + (b | 0) * N);
+      const x = i + w * sample(shape, k + 2, 4, a - (a | 0), b - (b | 0)),
+        y = j + w * sample(shape, k + 3, 4, a - (a | 0), b - (b | 0));
+      const p = (x | 0) + (y | 0) * w,
+        u = x - (x | 0),
+        v = y - (y | 0);
+      warped[j * w + i] =
+        x < 0 || y < 0 || x >= w - 1 || y >= w - 1
+          ? 0
+          : (light[p] * (1 - u) + light[p + 1] * u) * (1 - v) +
+            (light[p + w] * (1 - u) + light[p + w + 1] * u) * v;
+    }
+  return warped;
 }

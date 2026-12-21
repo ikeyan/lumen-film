@@ -1,11 +1,11 @@
-export const N = 192;
-export const lengthUM = 20000;
+export const N = 288;
+export const lengthUM = 32000;
 // Effective turbidity of the solution, 2 m^-1 at 532 nm (unmeasured).
 export function opticalDepth() {
   return state.turbidity * (lengthUM * 1e-6) * (532 / state.wavelength) ** 4;
 }
-export function beamSlope() {
-  return Math.tan((state.beamAngle * Math.PI) / 360);
+export function halfAngle() {
+  return (state.beamAngle * Math.PI) / 360;
 }
 export function spotRadius(w: number, h: number) {
   return Math.max(0.7, Math.sqrt((w * h) / (1536 * 1024)));
@@ -18,8 +18,7 @@ export const state = {
   humidity: 55,
   dust: 0,
   beamAngle: 44.4,
-  refraction: 11.6,
-  drainage: 9,
+
   turbidity: 2,
   bubbles: 1,
   paused: false,
@@ -44,12 +43,15 @@ function field(x: number, y: number) {
   );
 }
 // Diameters and distances in micrometres. Keep stable identities as density changes.
-const particles = Array.from({ length: 6000 }, (_, i) => {
-  const bubble = i >= 3600;
+const particles = Array.from({ length: 15360 }, (_, i) => {
+  const bubble = i >= 9216;
   const normal =
     Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
   return {
     bubble,
+    shiftX: 0,
+    shiftY: 0,
+    lift: 0,
     x: rand(),
     y: rand(),
     depth: rand(),
@@ -57,7 +59,7 @@ const particles = Array.from({ length: 6000 }, (_, i) => {
       bubble ? 1.8 : 4,
       (bubble ? 0.64 : 0.32) * Math.exp((bubble ? 0.38 : 0.73) * normal),
     ),
-    rank: bubble ? (i - 3600) / 1200 : i / 1800,
+    rank: bubble ? (i - 9216) / 3072 : i / 4608,
   };
 });
 // xy = film coordinates, z = integrated 90° scattering weight in µm², w = padding
@@ -77,6 +79,7 @@ type Jet = {
   alongY: number;
   normal: number;
   held: boolean;
+  age: number;
 };
 const jets: Jet[] = [];
 export function beginWind(x: number, y: number, width: number, height: number) {
@@ -94,6 +97,7 @@ export function beginWind(x: number, y: number, width: number, height: number) {
     alongY: 0,
     normal: 0,
     held: true,
+    age: 0,
   });
 }
 export function aimWind(dx: number, dy: number, reach: number) {
@@ -115,6 +119,7 @@ function stepWind(dt: number) {
   for (let i = jets.length - 1; i >= 0; i--) {
     const j = jets[i],
       k = -Math.expm1(-dt / (j.held ? 0.16 : 0.52));
+    j.age += dt;
     j.alongX += ((j.held ? j.u : 0) - j.alongX) * k;
     j.alongY += ((j.held ? j.v : 0) - j.alongY) * k;
     j.normal += ((j.held ? j.n : 0) - j.normal) * k;
@@ -122,18 +127,47 @@ function stepWind(dt: number) {
       jets.splice(i, 1);
   }
 }
-// Normal impact moves liquid radially. Tangential flow advects it downstream.
-function deflect(x: number, y: number, sign: number) {
+// Positive depth points away from the viewer. The deformation is a height
+// field. A pair of counter-rotating eddies stirs the thickness texture.
+export let deformed = false;
+export const shape = new Float32Array(N * N * 4);
+export const heightField = new Float32Array(N * N);
+const scratch = { a: 0, b: 0, depth: 0, inverseX: 0, inverseY: 0, pressure: 0 };
+function flow(x: number, y: number) {
   let a = 0,
-    b = 0;
+    b = 0,
+    depth = 0,
+    inverseX = 0,
+    inverseY = 0,
+    pressure = 0;
   for (const j of jets) {
     const rx = (x - j.x) / j.sx,
-      ry = (y - j.y) / j.sy;
-    const f = sign * 0.24 * Math.exp(-0.5 * (rx * rx + ry * ry));
-    a += j.sx * f * (j.alongX + j.normal * rx);
-    b += j.sy * f * (j.alongY + j.normal * ry);
+      ry = (y - j.y) / j.sy,
+      r2 = rx * rx + ry * ry;
+    if (r2 > 24) continue;
+    const f = Math.exp(-0.5 * r2);
+    const z = j.normal * f * j.sx * 0.48;
+    depth += z;
+    // First-order inverse of a local pinhole contraction around the impact.
+    inverseX += ((x - j.x) * z) / 0.55;
+    inverseY += ((y - j.y) * z) / 0.55;
+    const swirl =
+      0.055 *
+      f *
+      (j.normal * Math.sin(j.age * 2.8 + rx * 3) +
+        2 * (rx * j.alongY - ry * j.alongX));
+    const drag = 0.21 * f * (1 + 0.18 * Math.sin(j.age * 3));
+    a += j.sx * (drag * j.alongX - ry * swirl);
+    b += j.sy * (drag * j.alongY + rx * swirl);
+    pressure += f * (j.normal + 0.5 * Math.hypot(j.alongX, j.alongY));
   }
-  return [a, b];
+  scratch.a = a;
+  scratch.b = b;
+  scratch.depth = depth;
+  scratch.inverseX = inverseX;
+  scratch.inverseY = inverseY;
+  scratch.pressure = pressure;
+  return scratch;
 }
 let time = 0,
   dx = 0,
@@ -143,6 +177,7 @@ export function reset() {
   time = dx = dy = 0;
   water = 1.5;
   jets.length = 0;
+  for (const p of particles) p.shiftX = p.shiftY = p.lift = 0;
 }
 // The transverse log-index derivative drives the paraxial rays.
 const index = new Float32Array(N * N),
@@ -150,28 +185,33 @@ const index = new Float32Array(N * N),
 export function update(dt: number) {
   const background = opticalDepth();
   time += dt;
-  // micrometres, effective drainage speed relative to a 20 mm film
+  // micrometres, effective drainage speed relative to a 32 mm film
   const evaporation = 0.006 * (1 - state.humidity / 100);
   water = 1 + (water - 1) * Math.exp(-2 * evaporation * dt);
   const gx = -Math.sin(state.angle),
     gy = Math.cos(state.angle);
   const drain =
-    ((1000 * 9.81 * (water * 1e-6) ** 2) / (3 * 0.0012 * 0.02)) *
-    state.drainage;
+    (1000 * 9.81 * (water * 1e-6) ** 2) / (3 * 0.0012 * lengthUM * 1e-6);
+  const scale = lengthUM / 20000;
   dx += gx * dt * drain;
   dy += gy * dt * drain;
   stepWind(dt);
+  deformed = jets.length > 0;
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
-      const x = i / N,
-        y = j / N;
-      let a = x - dx + 0.016 * Math.sin(y * 13 + time * 0.21),
-        b = y - dy + 0.012 * Math.cos(x * 17 + time * 0.17);
-      if (jets.length) {
-        const [u, v] = deflect(x, y, -1);
-        a += u;
-        b += v;
-      }
+      const x = i / (N - 1),
+        y = j / (N - 1),
+        cell = j * N + i;
+      const wind = flow(x, y);
+      heightField[cell] = wind.depth;
+      shape[cell * 4 + 2] = wind.inverseX;
+      shape[cell * 4 + 3] = wind.inverseY;
+      const a =
+        (x - dx - wind.a) * scale +
+        0.016 * Math.sin(y * scale * 13 + time * 0.21);
+      const b =
+        (y - dy - wind.b) * scale +
+        0.012 * Math.cos(x * scale * 17 + time * 0.17);
       const variation =
         field(a * 21, b * 21) +
         0.5 * field(a * 46, b * 46) +
@@ -179,7 +219,8 @@ export function update(dt: number) {
       const h = Math.max(
         0.28,
         water * (1 + 0.13 * ((x - 0.5) * gx + (y - 0.5) * gy)) +
-          0.22 * variation * state.variation,
+          0.22 * variation * state.variation -
+          0.09 * wind.pressure,
       );
       thickness[j * N + i] = h;
       const surfactant = (0.02 * 1.5) / h;
@@ -193,23 +234,43 @@ export function update(dt: number) {
       );
       data[2 * (j * N + i) + 1] = background;
     }
-  for (let j = 1; j < N - 1; j++)
+  for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
-      const p = j * N + i;
-      data[2 * p] = (index[p + N] - index[p - N]) * N * 0.5 * state.refraction;
+      const p = j * N + i,
+        l = i ? p - 1 : p,
+        r = i < N - 1 ? p + 1 : p,
+        t = j ? p - N : p,
+        b = j < N - 1 ? p + N : p;
+      const k = (N - 1) * 0.5;
+      shape[p * 4] = (index[r] - index[l]) * k;
+      data[2 * p] = (index[b] - index[t]) * k;
+      // Curvature-dependent escape, separate from in-plane scattering.
+      const curvature =
+        (heightField[r] +
+          heightField[l] +
+          heightField[t] +
+          heightField[b] -
+          4 * heightField[p]) *
+        (N - 1) ** 2;
+      shape[4 * p + 1] =
+        i && j && i < N - 1 && j < N - 1 ? 0.008 * curvature ** 2 : 0;
     }
   const lambda = state.wavelength * 0.001;
   count = 0;
   for (const p of particles) {
     if (p.rank >= (p.bubble ? state.bubbles : state.dust)) continue;
     const mobility = p.bubble ? 0.92 : 1;
-    let px = (p.x + dx * mobility + 2) % 1,
-      py = (p.y + dy * mobility + 2) % 1;
-    if (jets.length) {
-      const [du, dv] = deflect(px, py, 1);
-      px += du;
-      py += dv;
+    const px0 = (p.x + dx * mobility + p.shiftX + 2) % 1,
+      py0 = (p.y + dy * mobility + p.shiftY + 2) % 1;
+    const wind = flow(px0, py0);
+    if (!p.bubble) {
+      // Surface dust slips relative to the liquid and can lose contact.
+      p.shiftX = (p.shiftX + wind.a * dt * 1.4) % 1;
+      p.shiftY = (p.shiftY + wind.b * dt * 1.4) % 1;
+      p.lift += (wind.pressure * 0.18 - p.lift) * -Math.expm1(-dt / 0.24);
     }
+    const px = px0 + wind.a,
+      py = py0 + wind.b;
     const x = ((px + 2) % 1) * (N - 1),
       y = ((py + 2) % 1) * (N - 1);
     const u = x % 1,
@@ -232,7 +293,7 @@ export function update(dt: number) {
     const phase = (1 - g * g) / (1 + g * g) ** 1.5;
     const neff = Math.exp(index[j]);
     const kappa = (2 * Math.PI * Math.sqrt(neff * neff - 1)) / lambda;
-    const gap = 0.09 * p.depth;
+    const gap = 0.09 * p.depth + p.lift;
     const z = (p.depth - 0.5) * (h - d);
     const overlap = p.bubble
       ? Math.cos((Math.PI * z) / h) ** 2
