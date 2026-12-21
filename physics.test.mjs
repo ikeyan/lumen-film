@@ -70,3 +70,75 @@ assert.ok(active > 0);
 console.log(
   "Fixed world, projection, angle range, wind deformation, leakage and dust passed",
 );
+
+// Compare the same particles and the optical gradient at matching times.
+// This cancels ambient drift, gravity, evaporation and the elapsed clock.
+state.dust = 0;
+state.bubbles = 1;
+state.beamAngle = 44.4;
+function history(tilt) {
+  reset();
+  if (tilt !== null) {
+    beginWind(0.5, 0.5, 1, 1);
+    aimWind(tilt, 0, 100);
+  }
+  const samples = [];
+  for (let i = 1; i <= 115; i++) {
+    const field = update(0.08);
+    if (i === 10) releaseWind();
+    if ([10, 15, 30, 60, 115].includes(i)) {
+      if (i >= 60) assert.ok(heightField.every((z) => z === 0));
+      samples.push({ xy: points.slice(0, count * 4), gradient: field.slice() });
+    }
+  }
+  return samples;
+}
+const reference = history(null);
+for (const tilt of [0, 100]) {
+  const historyWithWind = history(tilt);
+  const displacement = historyWithWind.map(({ xy }, k) => {
+    const free = reference[k].xy;
+    let sum = 0,
+      n = 0;
+    for (let i = 0; i < free.length; i += 4) {
+      if (Math.hypot(free[i] - 0.5, free[i + 1] - 0.5) > 0.12) continue;
+      sum += Math.hypot(xy[i] - free[i], xy[i + 1] - free[i + 1]);
+      n++;
+    }
+    return (sum / n) * 32000;
+  });
+  assert.ok(displacement[1] > displacement[0]);
+  assert.ok(displacement[2] > displacement[1]);
+  assert.ok(displacement[3] > displacement[2]);
+  assert.ok(displacement[4] >= displacement[3] * 0.99);
+  const last = historyWithWind.at(-1);
+  let changed = 0;
+  for (let i = 0; i < last.gradient.length; i += 2)
+    if (Math.abs(last.gradient[i] - reference.at(-1).gradient[i]) > 0.01)
+      changed++;
+  assert.ok(changed > 100);
+  assert.deepEqual(update(0), last.gradient);
+  assert.deepEqual(points.slice(0, count * 4), last.xy);
+  console.log(
+    "Mean bubble travel vs calm (µm), tilt input",
+    tilt,
+    displacement.map((x) => x.toFixed(2)),
+    "gradient cells changed",
+    changed,
+  );
+}
+reset();
+assert.deepEqual(update(0), fixed);
+import { shearSpeed } from "./motion.ts";
+const front = shearSpeed(1.5, 0.64, 0, 32000);
+const mid = shearSpeed(1.5, 0.64, 0.5, 32000);
+const back = shearSpeed(1.5, 0.64, 1, 32000);
+assert.ok(front > mid && mid > back);
+assert.ok(
+  front - back >
+    shearSpeed(1.5, 1.35, 0, 32000) - shearSpeed(1.5, 1.35, 1, 32000),
+);
+console.log(
+  "Shear speed difference across accessible depths (µm/s)",
+  (front - back) * 32000,
+);

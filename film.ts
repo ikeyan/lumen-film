@@ -1,3 +1,4 @@
+import { FilmMotion, shearSpeed, viscosity } from "./motion.ts";
 export const N = 288;
 export const lengthUM = 32000;
 // Effective turbidity of the solution, 2 m^-1 at 532 nm (unmeasured).
@@ -65,7 +66,22 @@ const particles = Array.from({ length: 15360 }, (_, i) => {
 // xy = film coordinates, z = integrated 90° scattering weight in µm², w = padding
 export const points = new Float32Array(particles.length * 4);
 export let count = 0;
+const motion = new FilmMotion(lengthUM);
 const thickness = new Float32Array(N * N);
+function wrap(x: number) {
+  return x - Math.floor(x);
+}
+function thicknessAt(x: number, y: number) {
+  const a = x * (N - 1),
+    b = y * (N - 1),
+    k = Math.floor(a) + Math.floor(b) * N;
+  const u = a - Math.floor(a),
+    v = b - Math.floor(b);
+  return (
+    (thickness[k] * (1 - u) + thickness[k + 1] * u) * (1 - v) +
+    (thickness[k + N] * (1 - u) + thickness[k + N + 1] * u) * v
+  );
+}
 // One fixed origin per gesture. The target is a unit vector in screen space.
 type Jet = {
   x: number;
@@ -132,10 +148,17 @@ function stepWind(dt: number) {
 export let deformed = false;
 export const shape = new Float32Array(N * N * 4);
 export const heightField = new Float32Array(N * N);
-const scratch = { a: 0, b: 0, depth: 0, inverseX: 0, inverseY: 0, pressure: 0 };
+const scratch = {
+  shearX: 0,
+  shearY: 0,
+  depth: 0,
+  inverseX: 0,
+  inverseY: 0,
+  pressure: 0,
+};
 function flow(x: number, y: number) {
-  let a = 0,
-    b = 0,
+  let shearX = 0,
+    shearY = 0,
     depth = 0,
     inverseX = 0,
     inverseY = 0,
@@ -151,18 +174,16 @@ function flow(x: number, y: number) {
     // First-order inverse of a local pinhole contraction around the impact.
     inverseX += ((x - j.x) * z) / 0.55;
     inverseY += ((y - j.y) * z) / 0.55;
-    const swirl =
-      0.055 *
-      f *
-      (j.normal * Math.sin(j.age * 2.8 + rx * 3) +
-        2 * (rx * j.alongY - ry * j.alongX));
-    const drag = 0.21 * f * (1 + 0.18 * Math.sin(j.age * 3));
-    a += j.sx * (drag * j.alongX - ry * swirl);
-    b += j.sy * (drag * j.alongY + rx * swirl);
+    // A normal air jet spreads along the front interface. Once the user
+    // lets go the height can relax without continuing to drive the liquid.
+    if (j.held) {
+      shearX += f * (j.alongX + rx * j.normal);
+      shearY += f * (j.alongY + ry * j.normal);
+    }
     pressure += f * (j.normal + 0.5 * Math.hypot(j.alongX, j.alongY));
   }
-  scratch.a = a;
-  scratch.b = b;
+  scratch.shearX = shearX;
+  scratch.shearY = shearY;
   scratch.depth = depth;
   scratch.inverseX = inverseX;
   scratch.inverseY = inverseY;
@@ -177,6 +198,7 @@ export function reset() {
   time = dx = dy = 0;
   water = 1.5;
   jets.length = 0;
+  motion.reset();
   for (const p of particles) p.shiftX = p.shiftY = p.lift = 0;
 }
 // The transverse log-index derivative drives the paraxial rays.
@@ -191,11 +213,12 @@ export function update(dt: number) {
   const gx = -Math.sin(state.angle),
     gy = Math.cos(state.angle);
   const drain =
-    (1000 * 9.81 * (water * 1e-6) ** 2) / (3 * 0.0012 * lengthUM * 1e-6);
+    (1000 * 9.81 * (water * 1e-6) ** 2) / (3 * viscosity * lengthUM * 1e-6);
   const scale = lengthUM / 20000;
   dx += gx * dt * drain;
   dy += gy * dt * drain;
   stepWind(dt);
+  motion.step(dt, jets, gx * drain, gy * drain);
   deformed = jets.length > 0;
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
@@ -207,10 +230,10 @@ export function update(dt: number) {
       shape[cell * 4 + 2] = wind.inverseX;
       shape[cell * 4 + 3] = wind.inverseY;
       const a =
-        (x - dx - wind.a) * scale +
+        (x - dx - motion.shiftX(x, y)) * scale +
         0.016 * Math.sin(y * scale * 13 + time * 0.21);
       const b =
-        (y - dy - wind.b) * scale +
+        (y - dy - motion.shiftY(x, y)) * scale +
         0.012 * Math.cos(x * scale * 17 + time * 0.17);
       const variation =
         field(a * 21, b * 21) +
@@ -258,28 +281,37 @@ export function update(dt: number) {
   const lambda = state.wavelength * 0.001;
   count = 0;
   for (const p of particles) {
-    if (p.rank >= (p.bubble ? state.bubbles : state.dust)) continue;
+    const visible = p.rank < (p.bubble ? state.bubbles : state.dust);
     const mobility = p.bubble ? 0.92 : 1;
-    const px0 = (p.x + dx * mobility + p.shiftX + 2) % 1,
-      py0 = (p.y + dy * mobility + p.shiftY + 2) % 1;
+    const px0 = wrap(p.x + dx * mobility + p.shiftX),
+      py0 = wrap(p.y + dy * mobility + p.shiftY);
     const wind = flow(px0, py0);
-    if (!p.bubble) {
-      // Surface dust slips relative to the liquid and can lose contact.
-      p.shiftX = (p.shiftX + wind.a * dt * 1.4) % 1;
-      p.shiftY = (p.shiftY + wind.b * dt * 1.4) % 1;
+    const localH = thicknessAt(px0, py0);
+    const shear = p.bubble
+      ? shearSpeed(
+          localH,
+          Math.min(p.diameter, 0.9 * localH),
+          p.depth,
+          lengthUM,
+        )
+      : shearSpeed(localH, 0, 0, lengthUM);
+    // Follow the liquid, using the actual bubble center in the shear profile.
+    const du = dt * (motion.velocityX(px0, py0) + wind.shearX * shear);
+    const dv = dt * (motion.velocityY(px0, py0) + wind.shearY * shear);
+    p.shiftX = (p.shiftX + du) % 1;
+    p.shiftY = (p.shiftY + dv) % 1;
+    if (!p.bubble)
       p.lift += (wind.pressure * 0.18 - p.lift) * -Math.expm1(-dt / 0.24);
-    }
-    const px = px0 + wind.a,
-      py = py0 + wind.b;
-    const x = ((px + 2) % 1) * (N - 1),
-      y = ((py + 2) % 1) * (N - 1);
+    if (!visible) continue;
+    const px = px0 + du,
+      py = py0 + dv;
+    const x = wrap(px) * (N - 1),
+      y = wrap(py) * (N - 1);
     const u = x % 1,
       v = y % 1,
       k = 2 * ((y | 0) * N + (x | 0)) + 1;
     const j = (k - 1) / 2;
-    const h =
-      (thickness[j] * (1 - u) + thickness[j + 1] * u) * (1 - v) +
-      (thickness[j + N] * (1 - u) + thickness[j + N + 1] * u) * v;
+    const h = thicknessAt(x / (N - 1), y / (N - 1));
     // A spherical void must fit between the two interfaces.
     const d = p.bubble ? Math.min(p.diameter, 0.9 * h) : p.diameter;
     const medium = p.bubble ? 1.333 : 1;
